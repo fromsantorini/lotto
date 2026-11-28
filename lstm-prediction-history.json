@@ -2,6 +2,167 @@
   "schemaVersion": 1,
   "entries": [
     {
+      "targetRound": 1253,
+      "sourceLatestRound": 1252,
+      "trainedAt": "2026-11-28T21:42:37Z",
+      "model": "keras-stateful-lstm-tykimos-v3",
+      "recommendations": [
+        {
+          "method": "lstm-stateful-ball-weighted-v3",
+          "numbers": [
+            5,
+            7,
+            21,
+            24,
+            42,
+            44
+          ]
+        },
+        {
+          "method": "lstm-stateful-ball-weighted-v3",
+          "numbers": [
+            7,
+            8,
+            11,
+            23,
+            32,
+            44
+          ]
+        },
+        {
+          "method": "lstm-refit-25-v1",
+          "numbers": [
+            1,
+            4,
+            10,
+            24,
+            34,
+            39
+          ]
+        },
+        {
+          "method": "lstm-refit-25-v1",
+          "numbers": [
+            1,
+            15,
+            19,
+            33,
+            34,
+            39
+          ]
+        },
+        {
+          "method": "weighted-statistical-v2",
+          "numbers": [
+            1,
+            11,
+            16,
+            24,
+            28,
+            43
+          ],
+          "reason": {
+            "oddEven": "3:3",
+            "lowHigh": "3:3",
+            "sum": 123,
+            "frequentNumbers": [
+              16,
+              24,
+              28
+            ],
+            "coldNumbers": [
+              11,
+              43
+            ],
+            "carryOverNumbers": [
+              28
+            ],
+            "endingNumbers": [],
+            "consecutiveRuns": []
+          }
+        },
+        {
+          "method": "weighted-statistical-v2",
+          "numbers": [
+            3,
+            10,
+            18,
+            38,
+            40,
+            44
+          ],
+          "reason": {
+            "oddEven": "1:5",
+            "lowHigh": "3:3",
+            "sum": 153,
+            "frequentNumbers": [
+              18,
+              38
+            ],
+            "coldNumbers": [
+              10
+            ],
+            "carryOverNumbers": [
+              44
+            ],
+            "endingNumbers": [],
+            "consecutiveRuns": []
+          }
+        },
+        {
+          "method": "weighted-statistical-v2",
+          "numbers": [
+            13,
+            18,
+            24,
+            26,
+            38,
+            40
+          ],
+          "reason": {
+            "oddEven": "1:5",
+            "lowHigh": "2:4",
+            "sum": 159,
+            "frequentNumbers": [
+              13,
+              18,
+              24,
+              38
+            ],
+            "coldNumbers": [
+              26
+            ],
+            "carryOverNumbers": [],
+            "endingNumbers": [],
+            "consecutiveRuns": []
+          }
+        },
+        {
+          "method": "walk-forward-backtest-pattern-v1",
+          "numbers": [
+            10,
+            19,
+            23,
+            24,
+            41,
+            44
+          ]
+        },
+        {
+          "method": "round-transition",
+          "numbers": [
+            1,
+            13,
+            19,
+            27,
+            33,
+            34
+          ]
+        }
+      ],
+      "result": null
+    },
+    {
       "targetRound": 1252,
       "sourceLatestRound": 1251,
       "trainedAt": "2026-11-26T08:41:33Z",
@@ -166,7 +327,65 @@
           ]
         }
       ],
-      "result": null
+      "result": {
+        "date": "2026-11-28",
+        "winningNumbers": [
+          9,
+          19,
+          23,
+          28,
+          33,
+          44
+        ],
+        "bonus": 43,
+        "matches": [
+          {
+            "method": "lstm-stateful-ball-weighted-v3",
+            "matchCount": 1,
+            "bonusMatched": false
+          },
+          {
+            "method": "lstm-stateful-ball-weighted-v3",
+            "matchCount": 2,
+            "bonusMatched": false
+          },
+          {
+            "method": "lstm-refit-25-v1",
+            "matchCount": 0,
+            "bonusMatched": false
+          },
+          {
+            "method": "lstm-refit-25-v1",
+            "matchCount": 0,
+            "bonusMatched": false
+          },
+          {
+            "method": "weighted-statistical-v2",
+            "matchCount": 0,
+            "bonusMatched": false
+          },
+          {
+            "method": "weighted-statistical-v2",
+            "matchCount": 0,
+            "bonusMatched": false
+          },
+          {
+            "method": "weighted-statistical-v2",
+            "matchCount": 1,
+            "bonusMatched": false
+          },
+          {
+            "method": "walk-forward-backtest-pattern-v1",
+            "matchCount": 0,
+            "bonusMatched": false
+          },
+          {
+            "method": "round-transition",
+            "matchCount": 0,
+            "bonusMatched": false
+          }
+        ]
+      }
     },
     {
       "targetRound": 1251,
