@@ -11,6 +11,7 @@ lotto-data.json 을 읽어 회차 순서와 LSTM 상태를 유지하며 번호�
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,6 +30,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA_PATH = ROOT / "lotto-data.json"
 OUT_PATH = ROOT / "lstm-prediction.json"
 HISTORY_PATH = ROOT / "lstm-prediction-history.json"
+REFIT_CACHE_PATH = ROOT / "lstm-refit-cache.json"
 HISTORY_LIMIT = 200  # 이력 최대 보관 회차 수
 
 VALIDATION_FRACTION = 0.1
@@ -36,8 +38,8 @@ MAX_CANDIDATE_ATTEMPT_FACTOR = 100
 
 MODEL_NAME = "keras-stateful-lstm-tykimos-v3"
 LSTM_METHOD = "lstm-stateful-ball-weighted-v3"
-REFIT_METHOD = "lstm-refit-25-v1"
-REFIT_INTERVAL = 25  # 학습 마감 회차를 25의 배수로 고정해 실전과 평가가 같은 주기로 재학습
+REFIT_METHOD = "lstm-refit-5-v1"
+REFIT_INTERVAL = 5  # 학습 마감 회차를 5의 배수로 고정해 실전과 평가가 같은 주기로 재학습
 REFERENCE_URL = "https://tykimos.github.io/2020/01/25/keras_lstm_lotto_v895/"
 WARNING = (
     "번호별 모델 점수는 추천 가중치이며 조합의 당첨 확률이 아닙니다. "
@@ -484,13 +486,36 @@ def chronological_split(sample_count: int) -> tuple[int, int]:
 
 
 def refit_cutoff(target_round: int) -> int:
-    """target_round 예측에 쓰는 모델의 학습 마감 회차. target_round 이전의 25의 배수."""
+    """target_round 예측에 쓰는 모델의 학습 마감 회차. target_round 이전의 REFIT_INTERVAL 배수."""
     return (target_round - 1) // REFIT_INTERVAL * REFIT_INTERVAL
 
 
 def refit_train_count(rounds: np.ndarray, cutoff: int) -> int:
     """정답 회차가 cutoff 이하인 학습 샘플 수. 샘플 i의 정답은 rounds[i + 1]."""
     return int(np.searchsorted(rounds, cutoff, side="right")) - 1
+
+
+def refit_cache_key(config: str, target_round: int, prior_vectors: np.ndarray) -> str:
+    """설정, 대상 회차, 대상 이전 당첨번호가 모두 같을 때만 같은 키. 과거 데이터가 바뀌면 다시 학습."""
+    digest = hashlib.sha256(f"{config}|{target_round}".encode())
+    digest.update(np.ascontiguousarray(prior_vectors, dtype=np.float32).tobytes())
+    return digest.hexdigest()
+
+
+def load_refit_cache(path: Path) -> dict[str, list[float]]:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    scores = raw.get("scores") if isinstance(raw, dict) else None
+    if not isinstance(scores, dict):
+        return {}
+    return {k: v for k, v in scores.items() if isinstance(v, list) and len(v) == NUM_RANGE}
+
+
+def save_refit_cache(path: Path, scores: dict[str, list[float]]) -> None:
+    # 현재 시험 구간 회차만 남겨 파일이 계속 커지지 않게 한다.
+    path.write_text(json.dumps({"schemaVersion": 1, "scores": scores}) + "\n", encoding="utf-8")
 
 
 def round_rng(target_round: int, offset: int) -> np.random.Generator:
@@ -588,11 +613,26 @@ def selftest() -> int:
     # 원문의 공 박스와 가중치 변환이 동일한지 확인한다.
     box = np.repeat(np.arange(NUM_RANGE), ball_counts(scores))
     assert np.array_equal(np.bincount(box, minlength=NUM_RANGE), ball_counts(scores))
-    # 25회 재학습: 예측 대상 회차와 그 이후 회차는 학습 샘플에 들어가지 않는다.
-    assert [refit_cutoff(r) for r in (1250, 1251, 1252, 1276)] == [1225, 1250, 1250, 1275]
+    # 5회 단위 학습: 예측 대상 회차와 그 이후 회차는 학습 샘플에 들어가지 않는다.
+    assert [refit_cutoff(r) for r in (1250, 1251, 1255, 1256)] == [1245, 1250, 1250, 1255]
     rounds = np.array([d["round"] for d in draws])
     count = refit_train_count(rounds, refit_cutoff(251))
     assert count == 249 and np.array_equal(y[count - 1], vectors[rounds.tolist().index(250)])
+    # 캐시 키: 같은 입력이면 같고, 대상 회차·설정·과거 당첨번호 중 하나라도 바뀌면 달라진다.
+    key = refit_cache_key("c", 251, vectors[:250])
+    assert key == refit_cache_key("c", 251, vectors[:250].copy())
+    changed = vectors[:250].copy()
+    changed[3] = np.roll(changed[3], 1)
+    assert len({key, refit_cache_key("c", 252, vectors[:250]), refit_cache_key("d", 251, vectors[:250]),
+                refit_cache_key("c", 251, changed)}) == 4
+    import tempfile
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "cache.json"
+        assert load_refit_cache(path) == {}
+        row = np.float32(np.linspace(0, 1, NUM_RANGE)).tolist()
+        save_refit_cache(path, {key: row, "bad": [1.0]})
+        assert load_refit_cache(path) == {key: row}
+        assert np.array_equal(np.array(load_refit_cache(path)[key], dtype=np.float32), np.float32(row))
     print("selftest ok")
     return 0
 
@@ -668,13 +708,18 @@ def main() -> int:
         comparison_matches(draws, args.window + test_start + offset, weights)
         for offset, weights in enumerate(test_scores)
     ])
-    # 25회 재학습: 회차마다 마감 회차까지 처음부터 학습한 모델로 예측한다. 실전 추천도 같은 규칙.
-    # ponytail: 매주 마감 회차별 모델을 다시 학습(약 6회). 느려지면 마감별 가중치를 캐시.
+    # 5회 단위 학습: 회차마다 마감 회차까지 처음부터 학습한 모델로 예측한다. 실전 추천도 같은 규칙.
+    # 이미 지난 회차의 점수는 캐시에서 읽고, 캐시가 없는 마감 회차와 실전 마감 회차만 학습한다.
     rounds = np.array([d["round"] for d in draws])
     test_targets = [int(r) for r in rounds[args.window + test_start:]]
     live_cutoff = refit_cutoff(source_latest + 1)
-    refit_test = np.zeros_like(test_scores)
-    for cutoff in sorted({refit_cutoff(r) for r in test_targets} | {live_cutoff}):
+    config = f"{REFIT_METHOD}|{MODEL_NAME}|{args.epochs}|{SEED}|{tf.__version__}"
+    keys = [refit_cache_key(config, target, vectors[:args.window + test_start + offset])
+            for offset, target in enumerate(test_targets)]
+    cache = load_refit_cache(REFIT_CACHE_PATH)
+    refit_test = np.array([cache.get(key, [np.nan] * NUM_RANGE) for key in keys], dtype=np.float32)
+    missing = {refit_cutoff(t) for t, row in zip(test_targets, refit_test) if np.isnan(row).any()}
+    for cutoff in sorted(missing | {live_cutoff}):
         count = refit_train_count(rounds, cutoff)
         tf.keras.backend.clear_session()
         tf.keras.utils.set_random_seed(SEED)
@@ -686,6 +731,10 @@ def main() -> int:
                 refit_test[offset] = replay[test_start + offset]
         if cutoff == live_cutoff:
             refit_weights = replay[-1]
+    trained = missing | {live_cutoff}
+    print(f"refit cache: reused {sum(refit_cutoff(t) not in trained for t in test_targets)}"
+          f"/{len(test_targets)} rounds, trained {len(trained)} models")
+    save_refit_cache(REFIT_CACHE_PATH, dict(zip(keys, refit_test.tolist())))
     refit_matches = np.asarray([
         comparison_matches(draws, args.window + test_start + offset, weights)[2]
         for offset, weights in enumerate(refit_test)
