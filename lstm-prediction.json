@@ -1,9 +1,9 @@
 {
   "schemaVersion": 2,
   "model": "keras-stateful-lstm-tykimos-v3",
-  "sourceLatestRound": 1252,
-  "targetRound": 1253,
-  "trainedAt": "2026-12-02T07:48:00Z",
+  "sourceLatestRound": 1253,
+  "targetRound": 1254,
+  "trainedAt": "2026-12-05T21:48:45Z",
   "window": 1,
   "epochs": 100,
   "stateful": true,
@@ -12,115 +12,115 @@
   "referenceUrl": "https://tykimos.github.io/2020/01/25/keras_lstm_lotto_v895/",
   "sampling": "int(score * 100 + 1)",
   "numberScores": [
-    0.00028628279687836766,
-    4.627745795460214e-07,
-    0.00018288152932655066,
-    0.037419430911540985,
-    1.8926972188637592e-05,
-    0.6156607866287231,
-    0.9534388184547424,
-    0.039121851325035095,
-    4.683217412093654e-06,
-    0.9658674001693726,
-    0.0014565907185897231,
-    0.00213222810998559,
-    9.24674968700856e-05,
-    0.0003711233730427921,
-    0.0034363367594778538,
-    0.016348116099834442,
-    0.0007961091469042003,
-    0.0006172815919853747,
-    0.11262299120426178,
-    0.0022756876423954964,
-    0.0032557568047195673,
-    6.995127023401437e-06,
-    0.10104724764823914,
-    0.9729187488555908,
-    4.432733476278372e-05,
-    0.0005136269028298557,
-    1.5211887330224272e-05,
-    0.17548540234565735,
-    0.0224488265812397,
-    0.7570720911026001,
-    7.294116221601143e-05,
-    1.8244179500470636e-06,
-    0.010644976049661636,
-    0.0008234316483139992,
-    2.8754710001521744e-05,
-    8.030005847103894e-05,
-    0.9976668953895569,
-    1.8558754163677804e-05,
-    0.033096689730882645,
-    0.0002836363564711064,
-    0.1603228896856308,
-    0.8373796939849854,
-    2.3425054962444847e-07,
-    0.004568309523165226,
-    0.7185314893722534
+    0.025852415710687637,
+    0.12340332567691803,
+    0.5724956393241882,
+    0.00028200558153912425,
+    0.000680886791087687,
+    3.4357714184807264e-07,
+    0.0038396662566810846,
+    0.008361604064702988,
+    0.0021128212101757526,
+    0.05706072226166725,
+    0.028214208781719208,
+    1.766311288520228e-05,
+    0.01890651322901249,
+    0.0010603135451674461,
+    2.8066540380677907e-07,
+    0.03459030017256737,
+    0.8271005749702454,
+    0.012945272028446198,
+    7.763888424960896e-05,
+    0.00013266898167785257,
+    0.016905225813388824,
+    0.029319560155272484,
+    0.00028983072843402624,
+    0.008585185743868351,
+    4.716663170256652e-06,
+    0.11524271965026855,
+    0.007160286419093609,
+    5.494279321283102e-05,
+    5.4336549510480836e-05,
+    0.006046708673238754,
+    0.00025116692995652556,
+    2.064938144030748e-06,
+    0.00029631456709466875,
+    0.00016833000699989498,
+    0.9732621312141418,
+    1.9449819887995545e-07,
+    0.6130035519599915,
+    0.26133841276168823,
+    0.07940468937158585,
+    5.954108200967312e-05,
+    4.921185336570488e-06,
+    1.5684871641497011e-06,
+    2.3157940631790552e-06,
+    8.696931217855308e-06,
+    1.6187179426196963e-05
   ],
   "ballCounts": [
+    3,
+    13,
+    58,
     1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    6,
+    3,
+    1,
+    2,
     1,
     1,
     4,
-    1,
-    62,
-    96,
-    4,
-    1,
-    97,
-    1,
-    1,
-    1,
+    83,
+    2,
     1,
     1,
     2,
+    3,
+    1,
     1,
     1,
     12,
     1,
     1,
     1,
-    11,
+    1,
+    1,
+    1,
+    1,
+    1,
     98,
     1,
-    1,
-    1,
-    18,
-    3,
-    76,
-    1,
-    1,
-    2,
+    62,
+    27,
+    8,
     1,
     1,
     1,
-    100,
-    1,
-    4,
-    1,
-    17,
-    84,
     1,
     1,
-    72
+    1
   ],
   "refitTrainedThroughRound": 1250,
-  "trainSampleCount": 1251,
-  "validationAuc": 0.5049,
+  "trainSampleCount": 1252,
+  "validationAuc": 0.4924,
   "comparison": {
     "evaluationMode": "chronological-stateful-holdout-v3",
     "model": "keras-stateful-lstm-tykimos-v3",
-    "trainingThroughRound": 1002,
-    "validationThroughRound": 1127,
-    "testStartRound": 1128,
-    "testEndRound": 1252,
+    "trainingThroughRound": 1003,
+    "validationThroughRound": 1128,
+    "testStartRound": 1129,
+    "testEndRound": 1253,
     "testedRounds": 125,
     "setsPerMethod": 2,
     "seedCount": 3,
     "lstmRefitDuringTest": false,
-    "testAuc": 0.5048,
-    "brierScore": 0.177022,
+    "testAuc": 0.5026,
+    "brierScore": 0.176549,
     "uniformBrierScore": 0.115556,
     "methods": [
       {
@@ -140,30 +140,30 @@
         "threePlusRate": 0.024,
         "differenceVsRandom": 0.0213,
         "differenceCI95": [
-          -0.032,
-          0.0747
+          -0.0333,
+          0.076
         ],
         "evidence": "not-established"
       },
       {
         "method": "lstm-stateful-ball-weighted-v3",
-        "meanMatches": 0.848,
-        "threePlusRate": 0.036,
-        "differenceVsRandom": 0.084,
+        "meanMatches": 0.7813,
+        "threePlusRate": 0.028,
+        "differenceVsRandom": 0.0173,
         "differenceCI95": [
-          -0.0427,
-          0.2107
+          -0.0893,
+          0.1294
         ],
         "evidence": "not-established"
       },
       {
         "method": "lstm-refit-5-v1",
-        "meanMatches": 0.7853,
-        "threePlusRate": 0.028,
-        "differenceVsRandom": 0.0213,
+        "meanMatches": 0.7787,
+        "threePlusRate": 0.0267,
+        "differenceVsRandom": 0.0147,
         "differenceCI95": [
           -0.1027,
-          0.144
+          0.1427
         ],
         "evidence": "not-established"
       }
@@ -171,12 +171,12 @@
     "refitInterval": 5
   },
   "backtest": {
-    "meanMatches": 0.7894,
+    "meanMatches": 0.7896,
     "threePlusRate": 0.0279,
     "differenceVsRandom": 0.005,
     "differenceCI95": [
-      -0.008,
-      0.02
+      -0.009,
+      0.0189
     ],
     "evidence": "not-established",
     "metric": "three-plus-rate-per-set",
@@ -184,143 +184,154 @@
     "selectedMethod": "pattern-score",
     "candidateCount": 1024,
     "warmupRounds": 250,
-    "testedRounds": 1002,
+    "testedRounds": 1003,
     "setsPerMethod": 1,
     "threePlusHits": 28,
     "randomThreePlusHits": 23,
-    "randomBaseline": 0.023
+    "randomBaseline": 0.0229
   },
   "diversity": {
-    "uniqueNumbers": 29,
-    "maxSharedNumbers": 4
+    "uniqueNumbers": 28,
+    "maxSharedNumbers": 3
   },
   "recommendations": [
     {
       "method": "lstm-stateful-ball-weighted-v3",
       "numbers": [
-        6,
-        10,
-        13,
+        2,
+        3,
+        20,
         30,
-        37,
-        45
+        35,
+        37
       ]
     },
     {
       "method": "lstm-stateful-ball-weighted-v3",
       "numbers": [
-        8,
+        3,
         10,
-        30,
+        17,
         35,
-        42,
-        45
-      ]
-    },
-    {
-      "method": "lstm-refit-5-v1",
-      "numbers": [
-        6,
-        7,
-        12,
-        15,
-        33,
-        34
-      ]
-    },
-    {
-      "method": "lstm-refit-5-v1",
-      "numbers": [
-        6,
-        10,
-        15,
-        34,
         37,
-        45
+        38
       ]
     },
     {
-      "method": "weighted-statistical-v2",
+      "method": "lstm-refit-5-v1",
       "numbers": [
-        1,
-        11,
-        16,
+        4,
+        10,
+        13,
         24,
         28,
         43
-      ],
-      "reason": {
-        "oddEven": "3:3",
-        "lowHigh": "3:3",
-        "sum": 123,
-        "frequentNumbers": [
-          16,
-          24,
-          28
-        ],
-        "coldNumbers": [
-          11,
-          43
-        ],
-        "carryOverNumbers": [
-          28
-        ],
-        "endingNumbers": [],
-        "consecutiveRuns": []
-      }
+      ]
+    },
+    {
+      "method": "lstm-refit-5-v1",
+      "numbers": [
+        13,
+        20,
+        21,
+        28,
+        34,
+        41
+      ]
     },
     {
       "method": "weighted-statistical-v2",
       "numbers": [
+        2,
         3,
-        10,
         18,
-        38,
-        40,
+        24,
+        26,
         44
       ],
       "reason": {
         "oddEven": "1:5",
         "lowHigh": "3:3",
-        "sum": 153,
+        "sum": 117,
         "frequentNumbers": [
+          3,
           18,
-          38
+          24
         ],
         "coldNumbers": [
-          10
+          2,
+          26
         ],
-        "carryOverNumbers": [
-          44
-        ],
+        "carryOverNumbers": [],
         "endingNumbers": [],
-        "consecutiveRuns": []
+        "consecutiveRuns": [
+          [
+            2,
+            3
+          ]
+        ]
       }
     },
     {
       "method": "weighted-statistical-v2",
       "numbers": [
-        13,
-        18,
-        24,
-        26,
-        38,
-        40
+        2,
+        16,
+        27,
+        33,
+        34,
+        38
       ],
       "reason": {
-        "oddEven": "1:5",
+        "oddEven": "2:4",
         "lowHigh": "2:4",
-        "sum": 159,
+        "sum": 150,
         "frequentNumbers": [
-          13,
-          18,
-          24,
+          16,
+          27,
           38
         ],
         "coldNumbers": [
-          26
+          2,
+          33,
+          34
         ],
-        "carryOverNumbers": [],
+        "carryOverNumbers": [
+          16
+        ],
+        "endingNumbers": [],
+        "consecutiveRuns": [
+          [
+            33,
+            34
+          ]
+        ]
+      }
+    },
+    {
+      "method": "weighted-statistical-v2",
+      "numbers": [
+        6,
+        9,
+        16,
+        24,
+        27,
+        29
+      ],
+      "reason": {
+        "oddEven": "3:3",
+        "lowHigh": "3:3",
+        "sum": 111,
+        "frequentNumbers": [
+          16,
+          24,
+          27
+        ],
+        "coldNumbers": [],
+        "carryOverNumbers": [
+          6,
+          16
+        ],
         "endingNumbers": [],
         "consecutiveRuns": []
       }
@@ -328,12 +339,12 @@
     {
       "method": "walk-forward-backtest-pattern-v1",
       "numbers": [
-        10,
-        19,
-        23,
-        24,
+        6,
+        16,
+        27,
+        36,
         41,
-        44
+        42
       ]
     }
   ],
