@@ -160,6 +160,17 @@
           ]
         },
         {
+          "method": "unpopular-prize-v1",
+          "numbers": [
+            15,
+            24,
+            25,
+            30,
+            40,
+            41
+          ]
+        },
+        {
           "method": "round-transition",
           "numbers": [
             16,

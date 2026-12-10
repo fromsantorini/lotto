@@ -191,7 +191,7 @@
     "randomBaseline": 0.0229
   },
   "diversity": {
-    "uniqueNumbers": 28,
+    "uniqueNumbers": 31,
     "maxSharedNumbers": 3
   },
   "recommendations": [
@@ -345,6 +345,17 @@
         36,
         41,
         42
+      ]
+    },
+    {
+      "method": "unpopular-prize-v1",
+      "numbers": [
+        15,
+        24,
+        25,
+        30,
+        40,
+        41
       ]
     }
   ],

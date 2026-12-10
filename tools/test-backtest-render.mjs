@@ -156,6 +156,11 @@ api.setPrediction(prediction);
 api.renderRecommendations({}, drawData);
 assert.match(panels.get("#recommendPanel").innerHTML, new RegExp(`전체 ${prediction.recommendations.length + 1}세트`));
 assert.doesNotMatch(panels.get("#recommendPanel").innerHTML, /<p[ >]/);
+// 비인기 조합은 통계 묶음과 섞이지 않고 따로 표시한다.
+const cardsIn = (title) => (panels.get("#recommendPanel").innerHTML
+  .match(new RegExp(`<h3>${title}</h3>[\\s\\S]*?</section>`))?.[0].match(/class="recommendation-card"/g) || []).length;
+assert.equal(cardsIn("비인기 조합"), 1);
+assert.equal(cardsIn("통계"), prediction.recommendations.filter((rec) => rec.method === "weighted-statistical-v2").length);
 assert.equal(JSON.stringify(api.predictTransitionSet(drawData.draws)), JSON.stringify(liveTransition));
 api.renderRecommendations({}, { latestRound: current.sourceLatestRound, draws: [{ numbers: [1, 2, 3, 4, 5, 6] }] });
 assert.doesNotMatch(panels.get("#recommendPanel").innerHTML, /NaN|undefined/);

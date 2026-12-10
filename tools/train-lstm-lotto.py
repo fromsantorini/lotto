@@ -67,6 +67,7 @@ def load_draws(path: Path) -> list[dict]:
                 "numbers": sorted(nums),
                 "date": str(d.get("date", "")),
                 "bonus": int(bonus) if isinstance(bonus, (int, float)) and 1 <= int(bonus) <= NUM_RANGE else None,
+                "firstPrizeAmount": int(d.get("firstPrizeAmount") or 0),
             }
         )
 
@@ -105,6 +106,10 @@ PATTERN_TRAIN_ROUNDS = 200
 SELECTION_WARMUP = 50
 EVALUATION_SEEDS = (42, 137, 2026)
 COMPARISON_SETS = 2
+UNPOPULAR_METHOD = "unpopular-prize-v1"
+UNPOPULAR_FIRST_ROUND = 88  # 게임당 1,000원이 된 회차. 가격이 다른 이전 회차의 당첨금은 섞지 않는다
+UNPOPULAR_POOL_SIZE = 1024
+UNPOPULAR_RIDGE = 30
 
 
 def consecutive_runs(nums: list[int]) -> list[list[int]]:
@@ -310,6 +315,37 @@ def build_backtest_recommendations(draws: list[dict]) -> tuple[dict, list[dict]]
         "randomBaseline": round(float(np.mean(baseline >= 3)), 4) if baseline.size else None,
     })
     return summary, recommendation
+
+
+def popularity_features(sets: list[list[int]]) -> np.ndarray:
+    """번호 45개의 포함 여부와 연속 번호 쌍이 1개, 2개, 3개 이상인지 여부.
+
+    쌍이 1~2개면 덜 고르지만 3개 이상이면 오히려 많이 고르는 조합이라 개수에 비례시키지 않는다.
+    """
+    pairs = np.minimum((np.diff(sets, axis=1) == 1).sum(axis=1), 3)
+    return np.column_stack((np.array([to_multihot(nums) for nums in sets]), pairs[:, None] == np.arange(1, 4)))
+
+
+def unpopular_recommendation(
+    draws: list[dict], rng: np.random.Generator,
+    forbidden: set[tuple[int, ...]] | frozenset[tuple[int, ...]] = frozenset(),
+) -> list[dict]:
+    """무작위 후보 중 1인당 1등 당첨금이 가장 클 것으로 추정되는(사람들이 덜 고르는) 조합.
+
+    당첨 확률은 다른 조합과 같고, 당첨됐을 때 나눠 갖는 인원만 줄이려는 추천이다.
+    """
+    paid = [d for d in draws if d["round"] >= UNPOPULAR_FIRST_ROUND and d.get("firstPrizeAmount", 0) > 0]
+    if len(paid) < MIN_TRAIN_SAMPLES:
+        return []
+    x = popularity_features([d["numbers"] for d in paid])
+    y = np.log([d["firstPrizeAmount"] for d in paid])
+    centered = x - x.mean(axis=0)
+    weights = np.linalg.solve(centered.T @ centered + UNPOPULAR_RIDGE * np.eye(x.shape[1]),
+                              centered.T @ (y - y.mean()))
+    # 전체 조합의 최댓값은 매주 거의 같으므로 회차별 무작위 후보 안에서 고른다.
+    pool = generate_weighted_sets(np.ones(NUM_RANGE), rng, UNPOPULAR_POOL_SIZE,
+                                  {tuple(d["numbers"]) for d in draws} | set(forbidden))
+    return [{"method": UNPOPULAR_METHOD, "numbers": pool[int(np.argmax(popularity_features(pool) @ weights))]}]
 
 
 # --- 예측 이력(성적표) 관리 ---------------------------------------------------
@@ -586,6 +622,19 @@ def selftest() -> int:
     fallback, picks = build_backtest_recommendations(draws[:249])
     assert not picks and fallback["selectedMethod"] == "pattern-score"
     assert fallback["meanMatches"] is None and fallback["testedRounds"] == 0
+    # 비인기 조합: 1~22번이 많을수록 당첨금이 작은 자료에서는 23번 이상 위주로 고른다.
+    assert unpopular_recommendation(draws, np.random.default_rng(SEED)) == []
+    priced = [{**d, "firstPrizeAmount": int(4e9 * 0.7 ** sum(n <= 22 for n in d["numbers"]))} for d in draws]
+    unpopular = unpopular_recommendation(priced, np.random.default_rng(SEED))
+    assert len(unpopular) == 1 and sum(n <= 22 for n in unpopular[0]["numbers"]) <= 1
+    blocked = {tuple(unpopular[0]["numbers"])}
+    assert tuple(unpopular_recommendation(priced, np.random.default_rng(SEED), blocked)[0]["numbers"]) not in blocked
+    # 게임당 2,000원이던 회차의 당첨금은 추정에 영향을 주지 않는다.
+    old_price = [{**d, "firstPrizeAmount": d["round"] * 10 ** 9} if d["round"] < UNPOPULAR_FIRST_ROUND else d
+                 for d in priced]
+    assert unpopular_recommendation(old_price, np.random.default_rng(SEED)) == unpopular
+    assert popularity_features([[1, 3, 5, 7, 9, 11], [1, 2, 5, 7, 9, 10], [1, 2, 3, 4, 5, 6]])[:, NUM_RANGE:].tolist() == [
+        [0, 0, 0], [0, 1, 0], [0, 0, 1]]
     draw = {"round": 100, "numbers": [1, 2, 3, 4, 5, 6], "bonus": 7}
     pred = {"targetRound": 100, "sourceLatestRound": 99, "model": MODEL_NAME,
             "recommendations": [{"method": "m", "numbers": [1, 2, 3, 10, 11, 7]}]}
@@ -775,7 +824,9 @@ def main() -> int:
         ball_counts(refit_weights), round_rng(source_latest + 1, 5), 2, historical | reserved)]
     selected = reserved | {tuple(rec["numbers"]) for rec in refit}
     stats = stat_recommendations(draws, round_rng(source_latest + 1, 4), forbidden=selected)
-    recommendations = lstm + refit + stats + backtest_recs
+    selected |= {tuple(rec["numbers"]) for rec in stats}
+    unpopular = unpopular_recommendation(draws, round_rng(source_latest + 1, 6), selected)
+    recommendations = lstm + refit + stats + backtest_recs + unpopular
     number_sets = [set(rec["numbers"]) for rec in recommendations]
     if len({tuple(rec["numbers"]) for rec in recommendations}) != len(recommendations):
         raise ValueError("duplicate recommendation in bundle")
