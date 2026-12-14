@@ -230,6 +230,21 @@ def match_summary(matches: np.ndarray, baseline: np.ndarray, *, compare_three_pl
     }
 
 
+def pair_counts(tickets):
+    left, right = np.triu_indices(PICK, k=1)
+    differences = tickets[:, right] - tickets[:, left]
+    return [(differences == step).sum(axis=1) for step in (1, 2, 3)]
+
+
+def follower_masks(previous):
+    """직전 회차의 중복 끝수를 가진 새 번호와 ±1 이웃수를 표시한다."""
+    endings = np.arange(1, NUM_RANGE + 1) % 10
+    counts = np.bincount(endings[previous.astype(bool)], minlength=10)
+    new_endings = (counts[endings] >= 2) & (previous == 0)
+    neighbors = np.convolve(previous, [1, 0, 1], mode="same") > 0
+    return new_endings, neighbors
+
+
 def build_backtest_recommendations(draws: list[dict]) -> tuple[dict, list[dict]]:
     """각 회차에 같은 후보를 채점한다. 해당 회차의 당첨번호는 선택 후에만 학습한다."""
     rng = np.random.default_rng(SEED)
@@ -247,17 +262,16 @@ def build_backtest_recommendations(draws: list[dict]) -> tuple[dict, list[dict]]
     zone_std = np.sqrt(20 * PICK * zone_share * (1 - zone_share) * (NUM_RANGE - PICK) / (NUM_RANGE - 1))
     ticket_zones = zones[tickets]
     repeated_endings = [PICK - len(set((row + 1) % 10)) for row in tickets]
-    adjacent_pairs = (np.diff(tickets, axis=1) == 1).sum(axis=1)
     largest_zone = np.max([(ticket_zones == z).sum(axis=1) for z in range(len(zone_share))], axis=0)
 
     def indicators(counts):
         # 0개를 기준으로 1개, 2개, 3개 이상에 서로 다른 가중치를 학습한다.
         return np.minimum(counts, 3)[:, None] == np.arange(1, 4)
 
-    static = np.column_stack([indicators(counts) for counts in (repeated_endings, adjacent_pairs, largest_zone)])
+    static = np.column_stack([indicators(counts) for counts in (repeated_endings, *pair_counts(tickets), largest_zone)])
     vectors = np.array([to_multihot(draw["numbers"]) for draw in draws], dtype=int)
     gaps = np.zeros(NUM_RANGE, dtype=int)
-    feature_count = static.shape[1] + 5 * 3
+    feature_count = static.shape[1] + 7 * 3
     gram = np.zeros((feature_count, feature_count))
     hit_products = np.zeros(feature_count)
     matches, baseline = [], []
@@ -270,6 +284,7 @@ def build_backtest_recommendations(draws: list[dict]) -> tuple[dict, list[dict]]
             cold[np.lexsort((frequency_ties, frequency))[:9]] = True
             zone_counts = np.bincount(zones, weights=vectors[index - 20:index].sum(axis=0))
             zone_order = np.argsort((zone_counts - 20 * PICK * zone_share) / zone_std, kind="stable")
+            new_endings, neighbors = follower_masks(vectors[index - 1])
             features = np.column_stack((
                 static,
                 indicators(vectors[index - 1, tickets].sum(axis=1)),
@@ -277,6 +292,8 @@ def build_backtest_recommendations(draws: list[dict]) -> tuple[dict, list[dict]]
                 indicators((gaps[tickets] >= 15).sum(axis=1)),
                 indicators((ticket_zones == zone_order[0]).sum(axis=1)),
                 indicators((ticket_zones == zone_order[-1]).sum(axis=1)),
+                indicators(new_endings[tickets].sum(axis=1)),
+                indicators(neighbors[tickets].sum(axis=1)),
             )).astype(float)
             features -= features.mean(axis=0)
             if index >= first_test:
@@ -593,6 +610,10 @@ def selftest() -> int:
     samples = generate_weighted_sets(np.ones(NUM_RANGE), np.random.default_rng(SEED), 30)
     assert any(not matches_legacy_balance(c) for c in samples)
     forbidden.update(tuple(r["numbers"]) for r in stats)
+    assert np.array_equal(pair_counts(np.array([[5, 6, 7, 9, 12, 15]])), [[2], [2], [3]])
+    endings, neighbors = follower_masks(to_multihot([1, 3, 13, 21, 23, 45]))
+    assert (np.flatnonzero(endings) + 1).tolist() == [11, 31, 33, 41, 43]
+    assert (np.flatnonzero(neighbors) + 1).tolist() == [2, 4, 12, 14, 20, 22, 24, 44]
     summary, backtest = build_backtest_recommendations(draws)
     bundle = lstm + stats + backtest
     assert len(bundle) == len({tuple(r["numbers"]) for r in bundle}) == 6
