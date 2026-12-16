@@ -11,6 +11,7 @@ const api = runInNewContext(`${script}\n({ loadLstmPrediction, renderBacktestRec
   renderMethodComparison, renderBacktestMetrics, renderLstmScoreboard, renderRecommendations,
   finiteNumber, predictTransitionSet,
   analyzeLatestNumberFollowers, renderBriefing,
+  cleanExcludeInput, parseExcluded, patternScore, generateExcludedSets,
   setPrediction(value) { lstmPrediction = value; } })`, {
   localStorage: { getItem: () => null },
   document: {
@@ -162,6 +163,33 @@ const cardsIn = (title) => (panels.get("#recommendPanel").innerHTML
 assert.equal(cardsIn("비인기 조합"), 1);
 assert.equal(cardsIn("통계"), prediction.recommendations.filter((rec) => rec.method === "weighted-statistical-v2").length);
 assert.equal(JSON.stringify(api.predictTransitionSet(drawData.draws)), JSON.stringify(liveTransition));
+
+// 제외수 추천: 입력 정리, 범위 검사, 방식별 1세트, 제외수 미포함, 서로 다른 조합.
+assert.equal(api.cleanExcludeInput("3, 17a 42ㄱ,-5"), "3,17,42,5");
+assert.equal(api.parseExcluded("3,,3,45,").numbers.join(), "3,45");
+assert.equal(api.parseExcluded("").numbers.length, 0);
+assert.match(api.parseExcluded("0,46,7").error, /0, 46/);
+assert.match(api.parseExcluded(Array.from({ length: 39 }, (_, i) => i + 1).join()).error, /38개/);
+const { scoring } = prediction.backtest;
+const patternRec = prediction.recommendations.find((rec) => rec.method === "walk-forward-backtest-pattern-v1");
+assert.ok(Math.abs(api.patternScore(patternRec.numbers, scoring) - scoring.score) < 1e-9, "pattern score differs from Python");
+const winners = new Set(drawData.draws.map((draw) => [...draw.numbers].sort((a, b) => a - b).join()));
+for (const excludedCount of [0, 6, 20, 38]) {
+  const excluded = Array.from({ length: excludedCount }, (_, i) => i + 1);
+  for (let run = 0; run < 5; run++) {
+    const picked = api.generateExcludedSets(drawData.draws, prediction, excluded);
+    assert.equal(picked.map((rec) => rec.method).join(), ["round-transition", "lstm-stateful-ball-weighted-v3",
+      "weighted-statistical-v2", "walk-forward-backtest-pattern-v1", "unpopular-prize-v1"].join());
+    assert.equal(new Set(picked.map((rec) => rec.numbers.join())).size, 5);
+    for (const { method, numbers } of picked) {
+      assert.equal(new Set(numbers).size, 6);
+      assert.ok(numbers.every((number) => number >= 1 && number <= 45 && !excluded.includes(number)));
+      if (method !== "round-transition") assert.ok(!winners.has(numbers.join()));
+    }
+  }
+}
+assert.equal(api.generateExcludedSets(drawData.draws, prediction, [])[0].numbers.join(), liveTransition.numbers.join());
+assert.equal(api.generateExcludedSets(drawData.draws, null, [1]).length, 2);
 api.renderRecommendations({}, { latestRound: current.sourceLatestRound, draws: [{ numbers: [1, 2, 3, 4, 5, 6] }] });
 assert.doesNotMatch(panels.get("#recommendPanel").innerHTML, /NaN|undefined/);
 assert.match(panels.get("#recommendPanel").innerHTML, /최대 겹침/);

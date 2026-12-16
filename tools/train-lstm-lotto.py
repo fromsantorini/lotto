@@ -276,6 +276,7 @@ def build_backtest_recommendations(draws: list[dict]) -> tuple[dict, list[dict]]
     hit_products = np.zeros(feature_count)
     matches, baseline = [], []
     recommendation = []
+    scoring = None
     first_test = PATTERN_LOOKBACK + PATTERN_TRAIN_ROUNDS
     for index in range(len(draws) + 1):
         if index >= PATTERN_LOOKBACK:
@@ -285,17 +286,12 @@ def build_backtest_recommendations(draws: list[dict]) -> tuple[dict, list[dict]]
             zone_counts = np.bincount(zones, weights=vectors[index - 20:index].sum(axis=0))
             zone_order = np.argsort((zone_counts - 20 * PICK * zone_share) / zone_std, kind="stable")
             new_endings, neighbors = follower_masks(vectors[index - 1])
-            features = np.column_stack((
-                static,
-                indicators(vectors[index - 1, tickets].sum(axis=1)),
-                indicators(cold[tickets].sum(axis=1)),
-                indicators((gaps[tickets] >= 15).sum(axis=1)),
-                indicators((ticket_zones == zone_order[0]).sum(axis=1)),
-                indicators((ticket_zones == zone_order[-1]).sum(axis=1)),
-                indicators(new_endings[tickets].sum(axis=1)),
-                indicators(neighbors[tickets].sum(axis=1)),
-            )).astype(float)
-            features -= features.mean(axis=0)
+            # 번호 묶음별로 조합에 포함된 개수를 센다.
+            masks = (vectors[index - 1] > 0, cold, gaps >= 15, zones == zone_order[0],
+                     zones == zone_order[-1], new_endings, neighbors)
+            raw_features = np.column_stack(
+                (static, *(indicators(mask[tickets].sum(axis=1)) for mask in masks))).astype(float)
+            features = raw_features - raw_features.mean(axis=0)
             if index >= first_test:
                 weights = np.linalg.solve(gram + np.diag(0.1 * gram.diagonal() + 1e-6), hit_products)
                 if not eligible.any():
@@ -303,6 +299,15 @@ def build_backtest_recommendations(draws: list[dict]) -> tuple[dict, list[dict]]
                 chosen = np.argmax(np.where(eligible, features @ weights, -np.inf))
                 if index == len(draws):
                     recommendation = [{"method": PATTERN_METHOD, "numbers": (tickets[chosen] + 1).tolist()}]
+                    # 화면의 제외수 추천이 같은 점수를 계산하는 데 쓴다. score는 두 구현의 일치 확인용.
+                    table = weights.reshape(-1, 3).tolist()
+                    shape_count = static.shape[1] // 3
+                    scoring = {
+                        "shapeWeights": table[:shape_count],
+                        "numberGroups": [{"numbers": (np.flatnonzero(mask) + 1).tolist(), "weights": row}
+                                         for mask, row in zip(masks, table[shape_count:])],
+                        "score": float(raw_features[chosen] @ weights),
+                    }
                     break
                 random_ticket = baseline_rng.choice(np.flatnonzero(eligible))
                 matches.append(int(vectors[index, tickets[chosen]].sum()))
@@ -330,6 +335,7 @@ def build_backtest_recommendations(draws: list[dict]) -> tuple[dict, list[dict]]
         "threePlusHits": int(np.count_nonzero(matches >= 3)),
         "randomThreePlusHits": int(np.count_nonzero(baseline >= 3)),
         "randomBaseline": round(float(np.mean(baseline >= 3)), 4) if baseline.size else None,
+        "scoring": scoring,
     })
     return summary, recommendation
 
@@ -343,6 +349,18 @@ def popularity_features(sets: list[list[int]]) -> np.ndarray:
     return np.column_stack((np.array([to_multihot(nums) for nums in sets]), pairs[:, None] == np.arange(1, 4)))
 
 
+def unpopular_weights(draws: list[dict]) -> np.ndarray | None:
+    """popularity_features 순서의 가중치. 클수록 1인당 1등 당첨금이 컸던(덜 고르는) 특성."""
+    paid = [d for d in draws if d["round"] >= UNPOPULAR_FIRST_ROUND and d.get("firstPrizeAmount", 0) > 0]
+    if len(paid) < MIN_TRAIN_SAMPLES:
+        return None
+    x = popularity_features([d["numbers"] for d in paid])
+    y = np.log([d["firstPrizeAmount"] for d in paid])
+    centered = x - x.mean(axis=0)
+    return np.linalg.solve(centered.T @ centered + UNPOPULAR_RIDGE * np.eye(x.shape[1]),
+                           centered.T @ (y - y.mean()))
+
+
 def unpopular_recommendation(
     draws: list[dict], rng: np.random.Generator,
     forbidden: set[tuple[int, ...]] | frozenset[tuple[int, ...]] = frozenset(),
@@ -351,14 +369,9 @@ def unpopular_recommendation(
 
     당첨 확률은 다른 조합과 같고, 당첨됐을 때 나눠 갖는 인원만 줄이려는 추천이다.
     """
-    paid = [d for d in draws if d["round"] >= UNPOPULAR_FIRST_ROUND and d.get("firstPrizeAmount", 0) > 0]
-    if len(paid) < MIN_TRAIN_SAMPLES:
+    weights = unpopular_weights(draws)
+    if weights is None:
         return []
-    x = popularity_features([d["numbers"] for d in paid])
-    y = np.log([d["firstPrizeAmount"] for d in paid])
-    centered = x - x.mean(axis=0)
-    weights = np.linalg.solve(centered.T @ centered + UNPOPULAR_RIDGE * np.eye(x.shape[1]),
-                              centered.T @ (y - y.mean()))
     # 전체 조합의 최댓값은 매주 거의 같으므로 회차별 무작위 후보 안에서 고른다.
     pool = generate_weighted_sets(np.ones(NUM_RANGE), rng, UNPOPULAR_POOL_SIZE,
                                   {tuple(d["numbers"]) for d in draws} | set(forbidden))
@@ -622,6 +635,8 @@ def selftest() -> int:
         assert all(1 <= n <= NUM_RANGE for n in rec["numbers"])
         assert tuple(rec["numbers"]) not in {tuple(d["numbers"]) for d in draws}
     assert summary["testedRounds"] == 10 and summary["setsPerMethod"] == 1
+    assert len(summary["scoring"]["shapeWeights"]) == 5 and len(summary["scoring"]["numberGroups"]) == 7
+    assert summary["scoring"]["numberGroups"][0]["numbers"] == draws[-1]["numbers"]
     assert len(backtest) == 1 and backtest[0]["method"] == PATTERN_METHOD
     # 직전까지의 실전 추천을 다음 회차로 채점하면 누적 백테스트 결과와 같아야 한다.
     previous, picks = build_backtest_recommendations(draws[:-1])
@@ -848,6 +863,7 @@ def main() -> int:
     selected |= {tuple(rec["numbers"]) for rec in stats}
     unpopular = unpopular_recommendation(draws, round_rng(source_latest + 1, 6), selected)
     recommendations = lstm + refit + stats + backtest_recs + unpopular
+    prize_weights = unpopular_weights(draws)
     number_sets = [set(rec["numbers"]) for rec in recommendations]
     if len({tuple(rec["numbers"]) for rec in recommendations}) != len(recommendations):
         raise ValueError("duplicate recommendation in bundle")
@@ -871,6 +887,7 @@ def main() -> int:
         "validationAuc": round(float(validation["auc"]), 4),
         "comparison": comparison,
         "backtest": backtest,
+        "unpopularWeights": None if prize_weights is None else prize_weights.tolist(),
         "diversity": {
             "uniqueNumbers": len(set.union(*number_sets)),
             "maxSharedNumbers": max(len(a & b) for i, a in enumerate(number_sets) for b in number_sets[i + 1:]),

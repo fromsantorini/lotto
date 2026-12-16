@@ -355,6 +355,9 @@
       background: linear-gradient(90deg, #c8922b, var(--gold));
     }
 
+    #excludeInput { flex: 1 1 200px; max-width: 420px; }
+    #excludeResult:not(:empty) { margin-top: 18px; }
+
     .form-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
     input, select {
@@ -419,6 +422,15 @@
       <section id="latestPanel" class="panel hero-panel"></section>
       <section id="briefingPanel" class="panel briefing-panel"></section>
       <section id="recommendPanel" class="panel"></section>
+      <section class="panel">
+        <div class="section-head"><h2>제외수 추천</h2></div>
+        <form id="excludeForm" class="form-row">
+          <input id="excludeInput" type="text" autocomplete="off" aria-label="제외수" aria-describedby="excludeError" placeholder="3,17,42">
+          <button type="submit">5세트 뽑기</button>
+          <span id="excludeError" class="status-panel error" role="alert"></span>
+        </form>
+        <div id="excludeResult" aria-live="polite"></div>
+      </section>
       <section id="lstmScorePanel" class="panel"></section>
     </div>
 
@@ -582,6 +594,8 @@
             && data.numberScores.every((score) => finiteNumber(score) !== null && score >= 0 && score <= 1)
             ? data.numberScores : null,
           recommendations,
+          unpopularWeights: Array.isArray(data.unpopularWeights) && data.unpopularWeights.length === 48
+            && data.unpopularWeights.every((weight) => finiteNumber(weight) !== null) ? data.unpopularWeights : null,
           comparison: ["chronological-holdout-v2", "chronological-stateful-holdout-v3"].includes(data.comparison?.evaluationMode)
             && Array.isArray(data.comparison.methods) ? data.comparison : null,
           backtest: data.backtest && typeof data.backtest === "object" ? {
@@ -597,7 +611,9 @@
             selectedHalfLife: data.backtest.selectedHalfLife == null
               ? null : Number(data.backtest.selectedHalfLife),
             meanMatches: finiteNumber(data.backtest.meanMatches),
-            randomBaseline: finiteNumber(data.backtest.randomBaseline)
+            randomBaseline: finiteNumber(data.backtest.randomBaseline),
+            scoring: data.backtest.scoring?.shapeWeights?.length === 5
+              && Array.isArray(data.backtest.scoring.numberGroups) ? data.backtest.scoring : null
           } : null
         };
       } catch (error) {
@@ -1450,7 +1466,7 @@
 
     const TRANSITION_WARMUP = 200;  // 전이 예측 채점 전에 쌓는 연속 회차 쌍
 
-    function predictTransitionSet(draws) {
+    function predictTransitionSet(draws, excluded = new Set()) {
       if (draws.length < 2 || !draws.every((draw) => draw && isValidDraw(draw))
         || new Set(draws.map((draw) => draw.round)).size !== draws.length) return null;
       const history = [...draws].sort((a, b) => a.round - b.round);
@@ -1458,12 +1474,12 @@
       const samples = Array(46).fill(0);
       // 45 virtual transitions at the uniform 6/45 rate soften sparse observations.
       // ponytail: one-step associations only; the walk-forward result below shows no edge, so longer sequences are not justified.
-      const pick = (latest) => Array.from({ length: 45 }, (_, index) => {
+      const pick = (latest, skip = new Set()) => Array.from({ length: 45 }, (_, index) => {
         const number = index + 1;
         const score = latest.numbers.reduce((sum, previous) =>
           sum + (counts[previous][number] + 6) / (samples[previous] + 45), 0) / 6;
         return { number, score };
-      }).sort((a, b) => b.score - a.score || a.number - b.number)
+      }).filter((item) => !skip.has(item.number)).sort((a, b) => b.score - a.score || a.number - b.number)
         .slice(0, 6).map((item) => item.number).sort((a, b) => a - b);
       let transitions = 0;
       const matches = [];
@@ -1489,7 +1505,7 @@
         sourceLatestRound: latest.round,
         targetRound: latest.round + 1,
         transitions,
-        numbers: pick(latest),
+        numbers: pick(latest, excluded),
         evaluation: {
           warmupTransitions: TRANSITION_WARMUP,
           testedRounds: matches.length,
@@ -1498,6 +1514,89 @@
           differenceCI95: margin === null ? null : [mean - 0.8 - margin, mean - 0.8 + margin]
         }
       };
+    }
+
+    const MAX_EXCLUDED = 38;  // 7개는 남아야 서로 다른 5세트를 만들 수 있다
+    const EXCLUDE_POOL_SIZE = 1024;
+
+    // 숫자와 쉼표만 남긴다. 공백은 붙여넣은 번호끼리 합쳐지지 않도록 쉼표로 바꾼다.
+    function cleanExcludeInput(text) {
+      return text.replace(/\s*,\s*|\s+/g, ",").replace(/[^\d,]/g, "");
+    }
+
+    function parseExcluded(text) {
+      const numbers = [...new Set(cleanExcludeInput(text).split(",").filter(Boolean).map(Number))];
+      const invalid = numbers.filter((number) => number < 1 || number > 45);
+      if (invalid.length) return { error: `1~45만 입력할 수 있습니다: ${invalid.join(", ")}` };
+      if (numbers.length > MAX_EXCLUDED) return { error: `제외수는 ${MAX_EXCLUDED}개까지 입력할 수 있습니다` };
+      return { numbers };
+    }
+
+    function countPairs(numbers, step) {
+      return numbers.filter((number) => numbers.includes(number + step)).length;
+    }
+
+    // weights는 개수가 1개, 2개, 3개 이상일 때의 값이고 0개는 기준값 0이다.
+    function countWeight(count, weights) {
+      return count ? weights[Math.min(count, 3) - 1] : 0;
+    }
+
+    // train-lstm-lotto.py의 패턴 점수와 같은 계산.
+    function patternScore(numbers, scoring) {
+      const zones = numbers.map((number) => Math.floor((number - 1) / 10));
+      const shapes = [
+        6 - new Set(numbers.map((number) => number % 10)).size,
+        countPairs(numbers, 1), countPairs(numbers, 2), countPairs(numbers, 3),
+        Math.max(...zones.map((zone) => zones.filter((other) => other === zone).length))
+      ];
+      return shapes.reduce((sum, count, index) => sum + countWeight(count, scoring.shapeWeights[index]), 0)
+        + scoring.numberGroups.reduce((sum, group) =>
+          sum + countWeight(numbers.filter((number) => group.numbers.includes(number)).length, group.weights), 0);
+    }
+
+    function unpopularScore(numbers, weights) {
+      return numbers.reduce((sum, number) => sum + weights[number - 1], 0)
+        + countWeight(countPairs(numbers, 1), weights.slice(45));
+    }
+
+    // 제외수를 뺀 번호로 방식마다 1세트씩 뽑는다. 역대 1등 조합과 이미 뽑은 조합은 피한다.
+    function generateExcludedSets(draws, prediction, excludedNumbers) {
+      const excluded = new Set(excludedNumbers);
+      const available = Array.from({ length: 45 }, (_, index) => index + 1).filter((number) => !excluded.has(number));
+      const used = new Set(draws.map((draw) => draw.numbers.join()));
+      // 지수 난수를 가중치로 나눈 값이 작은 순서 = 가중 비복원 추출.
+      const sample = (weightOf) => available
+        .map((number) => ({ number, key: -Math.log(1 - Math.random()) / weightOf(number) }))
+        .sort((a, b) => a.key - b.key).slice(0, 6).map((item) => item.number).sort((a, b) => a - b);
+      const pool = () => Array.from({ length: EXCLUDE_POOL_SIZE }, () => sample(() => 1))
+        .filter((numbers) => !used.has(numbers.join()));
+      const weighted = (weightOf) => {
+        for (let attempt = 0; attempt < 100; attempt++) {
+          const numbers = sample(weightOf);
+          if (!used.has(numbers.join())) return numbers;
+        }
+        return pool()[0];
+      };
+      const best = (scoreOf) => pool().map((numbers) => ({ numbers, score: scoreOf(numbers) }))
+        .reduce((top, item) => item.score > top.score ? item : top).numbers;
+      const frequency = Array(46).fill(1);
+      draws.slice(0, 100).forEach((draw) => draw.numbers.forEach((number) => frequency[number]++));
+
+      const { numberScores, unpopularWeights } = prediction || {};
+      const scoring = prediction?.backtest?.scoring;
+      return [
+        ["round-transition", () => predictTransitionSet(draws, excluded)?.numbers],
+        ["lstm-stateful-ball-weighted-v3", numberScores
+          && (() => weighted((number) => Math.floor(numberScores[number - 1] * 100 + 1)))],
+        ["weighted-statistical-v2", () => weighted((number) => frequency[number])],
+        ["walk-forward-backtest-pattern-v1", scoring && (() => best((numbers) => patternScore(numbers, scoring)))],
+        ["unpopular-prize-v1", unpopularWeights && (() => best((numbers) => unpopularScore(numbers, unpopularWeights)))]
+      ].flatMap(([method, pickNumbers]) => {
+        const numbers = pickNumbers && pickNumbers();
+        if (!numbers) return [];
+        used.add(numbers.join());
+        return [{ method, numbers }];
+      });
     }
 
     function renderRecommendations(state, data) {
@@ -1839,6 +1938,23 @@
     }
 
     document.querySelector("#refreshButton").addEventListener("click", loadAppData);
+
+    document.querySelector("#excludeInput").addEventListener("input", ({ target }) => {
+      const cleaned = cleanExcludeInput(target.value);
+      if (cleaned === target.value) return;
+      const caret = cleanExcludeInput(target.value.slice(0, target.selectionStart)).length;
+      target.value = cleaned;
+      target.setSelectionRange(caret, caret);
+    });
+
+    document.querySelector("#excludeForm").addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (!drawData.draws.length) return;
+      const { numbers, error = "" } = parseExcluded(document.querySelector("#excludeInput").value);
+      document.querySelector("#excludeError").textContent = error;
+      document.querySelector("#excludeResult").innerHTML = error ? "" : generateExcludedSets(drawData.draws, lstmPrediction, numbers)
+        .map((rec) => renderRecommendationGroup(methodLabel(rec.method), [rec])).join("");
+    });
 
     document.querySelector(".view-tabs").addEventListener("click", (event) => {
       const button = event.target.closest(".tab-button");
