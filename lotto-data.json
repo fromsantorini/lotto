@@ -1,9 +1,25 @@
 {
   "schemaVersion": 1,
   "source": "incremental-official-lt645-result",
-  "updatedAt": "2026-12-19T17:59:18.588Z",
-  "latestRound": 1255,
+  "updatedAt": "2026-12-26T18:33:40.487Z",
+  "latestRound": 1256,
   "draws": [
+    {
+      "round": 1256,
+      "date": "2026-12-26",
+      "numbers": [
+        9,
+        10,
+        15,
+        21,
+        23,
+        40
+      ],
+      "bonus": 28,
+      "firstPrizeAmount": 2011547200,
+      "firstWinnerCount": 15,
+      "totalSellAmount": 61889780216
+    },
     {
       "round": 1255,
       "date": "2026-12-19",
