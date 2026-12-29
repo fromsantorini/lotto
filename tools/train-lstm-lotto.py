@@ -629,8 +629,8 @@ def apply_temperature(scores: np.ndarray, temperature: float) -> np.ndarray:
         raise ValueError("temperature must be positive")
     clipped = np.clip(np.asarray(scores, dtype=np.float64), 1e-6, 1.0 - 1e-6)
     logits = np.log(clipped / (1.0 - clipped)) / float(temperature)
-    logits = np.clip(logits, -40.0, 40.0)
-    return 1.0 / (1.0 + np.exp(-logits))
+    logits = np.clip(logits, -15.0, 15.0)
+    return (1.0 / (1.0 + np.exp(-logits))).astype(np.float32)
 
 
 def fit_temperature(targets: np.ndarray, scores: np.ndarray) -> float:
@@ -965,15 +965,20 @@ def model_selftest() -> int:
     last_only = predict_stateful(model, vectors[-1:, np.newaxis, :])
     assert not np.allclose(last_only[0], scores[-1]), "history state was not carried"
     # 에포크 시작 시 오염된 상태를 초기화하는지 실제 학습으로 확인한다.
-    clone = build_number_model(tf, 1)
-    clone.set_weights(initial)
-    model.set_weights(initial)
-    model.optimizer = tf.keras.optimizers.Adam()
-    model.compile(optimizer=model.optimizer, loss="binary_crossentropy")
-    predict_stateful(model, vectors[:, np.newaxis, :])
-    fit_stateful(tf, model, x, y, 1)
-    fit_stateful(tf, clone, x, y, 1)
-    assert all(np.allclose(a, b, atol=1e-6) for a, b in zip(model.get_weights(), clone.get_weights()))
+    # Keras 3 LSTM dropout의 내부 SeedGenerator 상태가 동일하도록 두 모델을 같은 시드로 생성한다.
+    tf.keras.utils.set_random_seed(SEED)
+    dirty = build_number_model(tf, 1)
+    dirty.set_weights(initial)
+    predict_stateful(dirty, vectors[:, np.newaxis, :])
+    tf.keras.utils.set_random_seed(SEED)
+    fit_stateful(tf, dirty, x, y, 1)
+
+    tf.keras.utils.set_random_seed(SEED)
+    clean = build_number_model(tf, 1)
+    clean.set_weights(initial)
+    tf.keras.utils.set_random_seed(SEED)
+    fit_stateful(tf, clean, x, y, 1)
+    assert all(np.allclose(a, b, atol=1e-6) for a, b in zip(dirty.get_weights(), clean.get_weights()))
     print("stateful model selftest ok")
     return 0
 
