@@ -601,7 +601,8 @@ def build_number_model(tf, window: int):
     reg = tf.keras.regularizers.l2(LSTM_L2)
     model = tf.keras.Sequential([
         tf.keras.layers.Input(batch_shape=(1, 1, NUM_RANGE)),
-        tf.keras.layers.LSTM(128, stateful=True, dropout=LSTM_DROPOUT, kernel_regularizer=reg),
+        tf.keras.layers.LSTM(128, stateful=True, kernel_regularizer=reg),
+        tf.keras.layers.Dropout(LSTM_DROPOUT, seed=SEED),
         tf.keras.layers.Dense(NUM_RANGE, activation="sigmoid", kernel_regularizer=reg),
     ])
     model.compile(optimizer="adam", loss="binary_crossentropy")
