@@ -4,51 +4,51 @@
     {
       "targetRound": 1257,
       "sourceLatestRound": 1256,
-      "trainedAt": "2026-12-26T18:41:30Z",
+      "trainedAt": "2026-12-29T15:09:19Z",
       "model": "keras-stateful-lstm-tykimos-v3",
       "recommendations": [
         {
           "method": "lstm-stateful-ball-weighted-v3",
           "numbers": [
             1,
-            2,
-            3,
-            11,
-            34,
-            44
+            20,
+            27,
+            30,
+            31,
+            33
           ]
         },
         {
           "method": "lstm-stateful-ball-weighted-v3",
           "numbers": [
-            1,
-            2,
-            3,
-            15,
-            17,
-            34
-          ]
-        },
-        {
-          "method": "lstm-refit-5-v1",
-          "numbers": [
             14,
-            15,
-            21,
-            29,
-            30,
-            44
-          ]
-        },
-        {
-          "method": "lstm-refit-5-v1",
-          "numbers": [
-            14,
+            16,
             17,
-            18,
-            24,
             28,
-            44
+            31,
+            41
+          ]
+        },
+        {
+          "method": "lstm-refit-5-v1",
+          "numbers": [
+            11,
+            13,
+            27,
+            28,
+            40,
+            43
+          ]
+        },
+        {
+          "method": "lstm-refit-5-v1",
+          "numbers": [
+            13,
+            19,
+            20,
+            21,
+            37,
+            40
           ]
         },
         {
@@ -142,12 +142,12 @@
         {
           "method": "walk-forward-backtest-pattern-v1",
           "numbers": [
-            13,
-            15,
+            2,
             21,
             23,
-            25,
-            42
+            29,
+            42,
+            45
           ]
         },
         {
