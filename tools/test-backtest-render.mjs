@@ -245,6 +245,13 @@ const refitGroup = panels.get("#recommendPanel").innerHTML.match(/<h3>LSTM 1250�
 assert.equal((refitGroup?.match(/class="recommendation-card"/g) || []).length,
   data.recommendations.filter((rec) => rec.method.startsWith("lstm-refit")).length);
 assert.match(api.renderMethodComparison(prediction), /<th scope="row">LSTM 5회 단위 학습<\/th>/);
+data.comparison.calibrationTemperature = 3.25;
+data.comparison.refitBrierScore = 0.1162;
+data.unpopularBacktest = { testedRounds: 916, correlation: 0.1756, topVsBottomLift: 0.2413, liftCI95: [0.145, 0.3563], evidence: "above-baseline" };
+prediction = await api.loadLstmPrediction();
+assert.match(api.renderMethodComparison(prediction), /보정 온도 T=3\.25/);
+assert.match(api.renderMethodComparison(prediction), /5회 재학습 Brier 0\.116200/);
+assert.match(api.renderBacktestMetrics(prediction), /비인기 당첨금 차이 \+24\.1% \(916회\)/);
 data.numberScores[1] = null;
 assert.equal((await api.loadLstmPrediction()).numberScores, null);
 console.log("recommendation render checks passed");

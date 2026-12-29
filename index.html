@@ -596,6 +596,16 @@
           recommendations,
           unpopularWeights: Array.isArray(data.unpopularWeights) && data.unpopularWeights.length === 48
             && data.unpopularWeights.every((weight) => finiteNumber(weight) !== null) ? data.unpopularWeights : null,
+          unpopularBacktest: data.unpopularBacktest && typeof data.unpopularBacktest === "object"
+            && finiteNumber(data.unpopularBacktest.testedRounds) > 0 ? {
+              testedRounds: Number(data.unpopularBacktest.testedRounds),
+              correlation: finiteNumber(data.unpopularBacktest.correlation),
+              topVsBottomLift: finiteNumber(data.unpopularBacktest.topVsBottomLift),
+              liftCI95: Array.isArray(data.unpopularBacktest.liftCI95) ? data.unpopularBacktest.liftCI95 : null,
+              topQuartileMeanPrize: finiteNumber(data.unpopularBacktest.topQuartileMeanPrize),
+              bottomQuartileMeanPrize: finiteNumber(data.unpopularBacktest.bottomQuartileMeanPrize),
+              evidence: String(data.unpopularBacktest.evidence || "not-established")
+            } : null,
           comparison: ["chronological-holdout-v2", "chronological-stateful-holdout-v3"].includes(data.comparison?.evaluationMode)
             && Array.isArray(data.comparison.methods) ? data.comparison : null,
           backtest: data.backtest && typeof data.backtest === "object" ? {
@@ -1433,6 +1443,7 @@
           <span class="stat-pill">무작위 대비 95% 구간 ${evaluationInterval(summary.differenceCI95, byHitRate)}</span>
           <span class="stat-pill">평가 ${summary.testedRounds.toLocaleString()}회</span>
           ${byHitRate && summary.uniformRounds !== null ? `<span class="stat-pill">무작위 선택 ${summary.uniformRounds.toLocaleString()}회</span>` : ""}
+          ${prediction?.unpopularBacktest && prediction.unpopularBacktest.topVsBottomLift !== null ? `<span class="stat-pill">비인기 당첨금 차이 ${(100 * prediction.unpopularBacktest.topVsBottomLift >= 0 ? "+" : "") + (100 * prediction.unpopularBacktest.topVsBottomLift).toFixed(1)}% (${prediction.unpopularBacktest.testedRounds.toLocaleString()}회)</span>` : ""}
         </div>`;
     }
 
@@ -1441,6 +1452,8 @@
       if (!comparison) return "";
       const methods = comparison.methods.filter((row) =>
         ["uniform", "weighted-statistical-v2", "lstm-number-weighted-v2", "lstm-stateful-ball-weighted-v3", "lstm-refit-25-v1", "lstm-refit-5-v1"].includes(row?.method));
+      const calTemp = finiteNumber(comparison.calibrationTemperature);
+      const refitBrier = finiteNumber(comparison.refitBrierScore);
       return `
         <h3>동일 조건 비교</h3>
         <div class="stat-pills">
@@ -1449,6 +1462,8 @@
           <span class="stat-pill">시드 ${evaluationNumber(comparison.seedCount, 0)}개</span>
           <span class="stat-pill">AUC ${evaluationNumber(comparison.testAuc)}</span>
           <span class="stat-pill">Brier ${evaluationNumber(comparison.brierScore, 6)} / 균등 ${evaluationNumber(comparison.uniformBrierScore, 6)}</span>
+          ${calTemp !== null ? `<span class="stat-pill">보정 온도 T=${calTemp.toFixed(2)}</span>` : ""}
+          ${refitBrier !== null ? `<span class="stat-pill">5회 재학습 Brier ${evaluationNumber(refitBrier, 6)}</span>` : ""}
         </div>
         <div class="table-wrap" tabindex="0" role="region" aria-label="추천 방식별 평가 성적">
           <table>
