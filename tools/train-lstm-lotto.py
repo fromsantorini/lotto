@@ -103,6 +103,15 @@ def to_multihot(numbers: list[int]) -> np.ndarray:
     return vec
 
 
+def draws_to_multihot(draws: list[dict], dtype=np.float32) -> np.ndarray:
+    """회차 목록을 (N, 45) 멀티핫 행렬로 일괄 변환한다."""
+    matrix = np.zeros((len(draws), NUM_RANGE), dtype=dtype)
+    if draws:
+        indices = np.asarray([d["numbers"] for d in draws], dtype=np.intp) - 1
+        matrix[np.arange(len(draws))[:, None], indices] = 1
+    return matrix
+
+
 def build_dataset(vectors: np.ndarray, window: int):
     """이전 회차 한 개를 입력하고 다음 회차를 정답으로 사용한다."""
     if window != 1:
@@ -161,6 +170,15 @@ def matches_legacy_balance(nums: list[int]) -> bool:
     )
 
 
+def stat_weights(draws: list[dict]) -> np.ndarray:
+    """최근 STAT_WINDOW 회차 빈도에 번호당 1을 더한 가중치 벡터."""
+    recent = draws[-STAT_WINDOW:]
+    if not recent:
+        return np.ones(NUM_RANGE, dtype=np.float64)
+    flat = np.asarray([n for draw in recent for n in draw["numbers"]], dtype=np.intp) - 1
+    return np.bincount(flat, minlength=NUM_RANGE).astype(np.float64) + 1.0
+
+
 def stat_recommendations(
     draws: list[dict],
     rng: np.random.Generator,
@@ -168,9 +186,7 @@ def stat_recommendations(
     forbidden: set[tuple[int, ...]] | frozenset[tuple[int, ...]] = frozenset(),
 ) -> list[dict]:
     """최근 100회 빈도에 번호당 1을 더한 가중 추출. 부족한 패턴은 보정하지 않는다."""
-    weights = np.ones(NUM_RANGE)
-    for draw in draws[-STAT_WINDOW:]:
-        weights[np.asarray(draw["numbers"]) - 1] += 1
+    weights = stat_weights(draws)
     hot = set(np.argsort(-weights, kind="stable")[:12] + 1)
     cold = set(np.argsort(weights, kind="stable")[:12] + 1)
     historical = {tuple(d["numbers"]) for d in draws} | set(forbidden)
@@ -262,87 +278,116 @@ def match_summary(matches: np.ndarray, baseline: np.ndarray, *, compare_three_pl
     }
 
 
+PAIR_LEFT, PAIR_RIGHT = np.triu_indices(PICK, k=1)
+INDICATOR_LEVELS = np.arange(1, 4, dtype=np.int64)
+NUMBER_ENDINGS = (np.arange(NUM_RANGE, dtype=np.int64) + 1) % 10
+NUMBER_ZONES = np.arange(NUM_RANGE, dtype=np.int64) // 10
+ZONE_SHARE = np.bincount(NUMBER_ZONES) / NUM_RANGE
+ZONE_STD = np.sqrt(20 * PICK * ZONE_SHARE * (1 - ZONE_SHARE) * (NUM_RANGE - PICK) / (NUM_RANGE - 1))
+PACK_WEIGHTS = np.array([46**5, 46**4, 46**3, 46**2, 46, 1], dtype=np.int64)
+
+
+def _pack_ticket(ticket: tuple[int, ...]) -> int:
+    key = 0
+    for value in ticket:
+        key = key * 46 + int(value)
+    return key
+
+
 def pair_counts(tickets):
-    left, right = np.triu_indices(PICK, k=1)
-    differences = tickets[:, right] - tickets[:, left]
+    differences = tickets[:, PAIR_RIGHT] - tickets[:, PAIR_LEFT]
     return [(differences == step).sum(axis=1) for step in (1, 2, 3)]
 
 
 def follower_masks(previous):
     """직전 회차의 중복 끝수를 가진 새 번호와 ±1 이웃수를 표시한다."""
-    endings = np.arange(1, NUM_RANGE + 1) % 10
-    counts = np.bincount(endings[previous.astype(bool)], minlength=10)
-    new_endings = (counts[endings] >= 2) & (previous == 0)
-    neighbors = np.convolve(previous, [1, 0, 1], mode="same") > 0
+    present = previous.astype(bool, copy=False)
+    counts = np.bincount(NUMBER_ENDINGS[present], minlength=10)
+    new_endings = (counts[NUMBER_ENDINGS] >= 2) & (~present)
+    neighbors = np.zeros(NUM_RANGE, dtype=bool)
+    neighbors[1:] |= present[:-1]
+    neighbors[:-1] |= present[1:]
     return new_endings, neighbors
 
 
-def sample_pattern_pool(target_round: int, forbidden: set[tuple[int, ...]]) -> np.ndarray:
+def sample_pattern_pool(target_round: int, forbidden: set[tuple[int, ...]] | set[int]) -> np.ndarray:
     """회차별 결정론적 후보 풀(0-indexed). 고정 풀 편향을 피하면서 실전과 백테스트를 일치시킨다."""
     pool_rng = round_rng(target_round, 11)
-    seen: set[tuple[int, ...]] = set()
-    tickets: list[tuple[int, ...]] = []
-    while len(tickets) < PATTERN_POOL_SIZE:
+    if forbidden and isinstance(next(iter(forbidden)), tuple):
+        forbidden_keys = {_pack_ticket(t) for t in forbidden}
+    else:
+        forbidden_keys = forbidden
+    seen: set[int] = set()
+    chunks: list[np.ndarray] = []
+    collected = 0
+    while collected < PATTERN_POOL_SIZE:
         batch = np.argpartition(pool_rng.random((PATTERN_POOL_SIZE, NUM_RANGE)), PICK, axis=1)[:, :PICK]
         batch.sort(axis=1)
-        for row in batch:
-            ticket = tuple(int(v) for v in row)
-            if ticket not in seen and ticket not in forbidden:
-                seen.add(ticket)
-                tickets.append(ticket)
-                if len(tickets) == PATTERN_POOL_SIZE:
+        keys = (batch @ PACK_WEIGHTS).tolist()
+        if collected == 0 and len(set(keys)) == PATTERN_POOL_SIZE and forbidden_keys.isdisjoint(keys):
+            return batch.astype(np.int64, copy=False)
+        keep: list[int] = []
+        for idx, key in enumerate(keys):
+            if key not in seen and key not in forbidden_keys:
+                seen.add(key)
+                keep.append(idx)
+                collected += 1
+                if collected == PATTERN_POOL_SIZE:
                     break
-    return np.asarray(tickets, dtype=np.int64)
+        if keep:
+            chunks.append(batch[keep])
+    return np.concatenate(chunks, axis=0).astype(np.int64, copy=False)
 
 
 def build_backtest_recommendations(draws: list[dict]) -> tuple[dict, list[dict]]:
     """회차마다 새 후보 풀을 채점하고, 해당 회차의 당첨번호는 선택 후에만 학습한다."""
     rng = np.random.default_rng(SEED)
     frequency_ties = rng.permutation(NUM_RANGE)
-    zones = np.arange(NUM_RANGE) // 10
-    zone_share = np.bincount(zones) / NUM_RANGE
-    zone_std = np.sqrt(20 * PICK * zone_share * (1 - zone_share) * (NUM_RANGE - PICK) / (NUM_RANGE - 1))
-    endings_lookup = (np.arange(NUM_RANGE) + 1) % 10
+    zone_count = len(ZONE_SHARE)
 
-    def indicators(counts):
-        # 0개를 기준으로 1개, 2개, 3개 이상에 서로 다른 가중치를 학습한다.
-        return np.minimum(counts, 3)[:, None] == np.arange(1, 4)
-
-    def static_features(tickets: np.ndarray) -> np.ndarray:
-        ticket_zones = zones[tickets]
-        ticket_endings = endings_lookup[tickets]
-        # 정렬된 끝수에서 인접 중복 개수 = PICK - 고유 끝수 개수
-        sorted_endings = np.sort(ticket_endings, axis=1)
-        repeated_endings = (sorted_endings[:, 1:] == sorted_endings[:, :-1]).sum(axis=1)
-        largest_zone = np.max([(ticket_zones == z).sum(axis=1) for z in range(len(zone_share))], axis=0)
-        return np.column_stack([indicators(counts) for counts in (repeated_endings, *pair_counts(tickets), largest_zone)])
-
-    vectors = np.array([to_multihot(draw["numbers"]) for draw in draws], dtype=int)
-    gaps = np.zeros(NUM_RANGE, dtype=int)
-    seen_winners: set[tuple[int, ...]] = set()
-    feature_count = 5 * 3 + 7 * 3
-    gram = np.zeros((feature_count, feature_count))
-    hit_products = np.zeros(feature_count)
+    draw_indices = np.asarray([draw["numbers"] for draw in draws], dtype=np.int64) - 1 if draws else np.empty((0, PICK), dtype=np.int64)
+    vectors = draws_to_multihot(draws, dtype=np.int64)
+    packed_winners = (draw_indices @ PACK_WEIGHTS).tolist() if len(draws) else []
+    gaps = np.zeros(NUM_RANGE, dtype=np.int64)
+    frequency = np.zeros(NUM_RANGE, dtype=np.int64)
+    recent20 = np.zeros(NUM_RANGE, dtype=np.int64)
+    seen_winners: set[int] = set()
+    shape_count = 5
+    feature_count = (shape_count + 7) * 3
+    raw_features = np.empty((PATTERN_POOL_SIZE, feature_count), dtype=np.float64)
+    gram = np.zeros((feature_count, feature_count), dtype=np.float64)
+    hit_products = np.zeros(feature_count, dtype=np.float64)
     matches, baseline = [], []
     recommendation = []
     scoring = None
     first_test = PATTERN_LOOKBACK + PATTERN_TRAIN_ROUNDS
+
     for index in range(len(draws) + 1):
         if index >= PATTERN_LOOKBACK:
             target_round = draws[index]["round"] if index < len(draws) else draws[-1]["round"] + 1
             tickets = sample_pattern_pool(target_round, seen_winners)
-            static = static_features(tickets)
-            frequency = vectors[index - PATTERN_LOOKBACK:index].sum(axis=0)
+            sorted_endings = np.sort(NUMBER_ENDINGS[tickets], axis=1)
+            repeated_endings = (sorted_endings[:, 1:] == sorted_endings[:, :-1]).sum(axis=1)
+            ticket_zones = NUMBER_ZONES[tickets]
+            largest_zone = np.maximum.reduce([(ticket_zones == z).sum(axis=1) for z in range(zone_count)])
+            p1, p2, p3 = pair_counts(tickets)
+
             cold = np.zeros(NUM_RANGE, dtype=bool)
             cold[np.lexsort((frequency_ties, frequency))[:9]] = True
-            zone_counts = np.bincount(zones, weights=vectors[index - 20:index].sum(axis=0))
-            zone_order = np.argsort((zone_counts - 20 * PICK * zone_share) / zone_std, kind="stable")
+            zone_counts = np.bincount(NUMBER_ZONES, weights=recent20, minlength=zone_count)
+            zone_order = np.argsort((zone_counts - 20 * PICK * ZONE_SHARE) / ZONE_STD, kind="stable")
             new_endings, neighbors = follower_masks(vectors[index - 1])
             # 번호 묶음별로 조합에 포함된 개수를 센다.
-            masks = (vectors[index - 1] > 0, cold, gaps >= 15, zones == zone_order[0],
-                     zones == zone_order[-1], new_endings, neighbors)
-            raw_features = np.column_stack(
-                (static, *(indicators(mask[tickets].sum(axis=1)) for mask in masks))).astype(float)
+            masks = (vectors[index - 1] > 0, cold, gaps >= 15, NUMBER_ZONES == zone_order[0],
+                     NUMBER_ZONES == zone_order[-1], new_endings, neighbors)
+            mask_matrix = np.column_stack(masks).astype(np.int64)
+            mask_counts = mask_matrix[tickets[:, 0]].copy()
+            for col in range(1, PICK):
+                mask_counts += mask_matrix[tickets[:, col]]
+
+            all_counts = np.column_stack((repeated_endings, p1, p2, p3, largest_zone, mask_counts))
+            np.minimum(all_counts, 3, out=all_counts)
+            raw_features[:] = (all_counts[:, :, None] == INDICATOR_LEVELS).reshape(PATTERN_POOL_SIZE, feature_count)
             features = raw_features - raw_features.mean(axis=0)
             if index >= first_test:
                 weights = np.linalg.solve(gram + np.diag(0.1 * gram.diagonal() + 1e-6), hit_products)
@@ -351,7 +396,6 @@ def build_backtest_recommendations(draws: list[dict]) -> tuple[dict, list[dict]]
                     recommendation = [{"method": PATTERN_METHOD, "numbers": (tickets[chosen] + 1).tolist()}]
                     # 화면의 제외수 추천이 같은 점수를 계산하는 데 쓴다. score는 두 구현의 일치 확인용.
                     table = weights.reshape(-1, 3).tolist()
-                    shape_count = static.shape[1] // 3
                     scoring = {
                         "shapeWeights": table[:shape_count],
                         "numberGroups": [{"numbers": (np.flatnonzero(mask) + 1).tolist(), "weights": row}
@@ -363,12 +407,19 @@ def build_backtest_recommendations(draws: list[dict]) -> tuple[dict, list[dict]]
                 matches.append(int(vectors[index, tickets[chosen]].sum()))
                 baseline.append(int(vectors[index, tickets[random_ticket]].sum()))
             if index < len(draws):
-                hits = (vectors[index, tickets].sum(axis=1) >= 3).astype(float)
+                hits = (vectors[index, tickets].sum(axis=1) >= 3).astype(np.float64)
                 hit_products += features.T @ (hits - hits.mean())
                 gram += features.T @ features
         if index < len(draws):
-            gaps = np.where(vectors[index], 0, gaps + 1)
-            seen_winners.add(tuple(int(i) for i in np.flatnonzero(vectors[index])))
+            row_vec = vectors[index]
+            gaps = np.where(row_vec, 0, gaps + 1)
+            frequency += row_vec
+            if index >= PATTERN_LOOKBACK:
+                frequency -= vectors[index - PATTERN_LOOKBACK]
+            recent20 += row_vec
+            if index >= 20:
+                recent20 -= vectors[index - 20]
+            seen_winners.add(packed_winners[index])
 
     matches, baseline = np.asarray(matches), np.asarray(baseline)
     summary = match_summary(matches, baseline, compare_three_plus=True)
@@ -393,8 +444,13 @@ def popularity_features(sets: list[list[int]]) -> np.ndarray:
 
     쌍이 1~2개면 덜 고르지만 3개 이상이면 오히려 많이 고르는 조합이라 개수에 비례시키지 않는다.
     """
-    pairs = np.minimum((np.diff(sets, axis=1) == 1).sum(axis=1), 3)
-    return np.column_stack((np.array([to_multihot(nums) for nums in sets]), pairs[:, None] == np.arange(1, 4)))
+    arr = np.asarray(sets, dtype=np.intp)
+    out = np.zeros((len(arr), NUM_RANGE + 3), dtype=np.float32)
+    if len(arr):
+        out[np.arange(len(arr))[:, None], arr - 1] = 1.0
+        pairs = np.minimum((np.diff(arr, axis=1) == 1).sum(axis=1), 3)
+        out[:, NUM_RANGE:] = pairs[:, None] == INDICATOR_LEVELS
+    return out
 
 
 def _paid_draws_for_unpopular(draws: list[dict]) -> list[dict]:
@@ -444,30 +500,46 @@ def build_unpopular_backtest(draws: list[dict]) -> dict:
             "liftCI95": None,
             "evidence": "insufficient-data",
         }
-    x = popularity_features([d["numbers"] for d in paid])
+    x = popularity_features([d["numbers"] for d in paid]).astype(np.float64)
     prizes = np.array([d["firstPrizeAmount"] for d in paid], dtype=np.float64)
     y = np.log(prizes)
+    n_features = x.shape[1]
+    ridge_eye = UNPOPULAR_RIDGE * np.eye(n_features, dtype=np.float64)
+    # 충분통계량(S_xx, S_x, S_xy, S_y)을 O(d^2)로 누적해 회차별 Ridge 학습을 가속한다.
+    x_init, y_init = x[:UNPOPULAR_WARMUP], y[:UNPOPULAR_WARMUP]
+    s_xx = x_init.T @ x_init
+    s_x = x_init.sum(axis=0)
+    s_xy = x_init.T @ y_init
+    s_y = float(y_init.sum())
     preds = np.empty(len(paid) - UNPOPULAR_WARMUP, dtype=np.float64)
     for idx in range(UNPOPULAR_WARMUP, len(paid)):
-        w = _fit_unpopular_ridge(x[:idx], y[:idx])
-        preds[idx - UNPOPULAR_WARMUP] = float(x[idx] @ w)
+        inv_n = 1.0 / idx
+        w = np.linalg.solve(s_xx - np.outer(s_x, s_x) * inv_n + ridge_eye, s_xy - s_x * (s_y * inv_n))
+        xi = x[idx]
+        yi = y[idx]
+        preds[idx - UNPOPULAR_WARMUP] = float(xi @ w)
+        s_xx += np.outer(xi, xi)
+        s_x += xi
+        s_xy += xi * yi
+        s_y += float(yi)
+
     actual_y = y[UNPOPULAR_WARMUP:]
     actual_prizes = prizes[UNPOPULAR_WARMUP:]
     corr = float(np.corrcoef(preds, actual_y)[0, 1]) if np.std(preds) > 0 and np.std(actual_y) > 0 else 0.0
-    q_high = float(np.quantile(preds, 0.75))
-    q_low = float(np.quantile(preds, 0.25))
+    q_low, q_high = (float(v) for v in np.quantile(preds, [0.25, 0.75]))
     top_mask = preds >= q_high
     bot_mask = preds <= q_low
     lift = float(np.exp(actual_y[top_mask].mean() - actual_y[bot_mask].mean()) - 1.0)
-    boot_rng = np.random.default_rng(SEED)
-    boot_lifts = []
     n = len(preds)
-    for _ in range(2000):
-        sample = boot_rng.integers(n, size=n)
-        sp, sy = preds[sample], actual_y[sample]
-        t_m = sp >= np.quantile(sp, 0.75)
-        b_m = sp <= np.quantile(sp, 0.25)
-        boot_lifts.append(float(np.exp(sy[t_m].mean() - sy[b_m].mean()) - 1.0))
+    samples = np.random.default_rng(SEED).integers(n, size=(2000, n))
+    sp = preds[samples]
+    sy = actual_y[samples]
+    q_low_b, q_high_b = np.quantile(sp, [0.25, 0.75], axis=1)
+    top_m = sp >= q_high_b[:, None]
+    bot_m = sp <= q_low_b[:, None]
+    top_mean = (sy * top_m).sum(axis=1) / top_m.sum(axis=1)
+    bot_mean = (sy * bot_m).sum(axis=1) / bot_m.sum(axis=1)
+    boot_lifts = np.exp(top_mean - bot_mean) - 1.0
     ci = [round(float(v), 4) for v in np.quantile(boot_lifts, [0.025, 0.975])]
     return {
         "evaluationMode": "walk-forward-unpopular-v1",
@@ -485,12 +557,14 @@ def build_unpopular_backtest(draws: list[dict]) -> dict:
 def unpopular_recommendation(
     draws: list[dict], rng: np.random.Generator,
     forbidden: set[tuple[int, ...]] | frozenset[tuple[int, ...]] = frozenset(),
+    weights: np.ndarray | None = None,
 ) -> list[dict]:
     """무작위 후보 중 1인당 1등 당첨금이 가장 클 것으로 추정되는(사람들이 덜 고르는) 조합.
 
     당첨 확률은 다른 조합과 같고, 당첨됐을 때 나눠 갖는 인원만 줄이려는 추천이다.
     """
-    weights = unpopular_weights(draws)
+    if weights is None:
+        weights = unpopular_weights(draws)
     if weights is None:
         return []
     # 전체 조합의 최댓값은 매주 거의 같으므로 회차별 무작위 후보 안에서 고른다.
@@ -713,18 +787,47 @@ def number_metrics(tf, targets: np.ndarray, scores: np.ndarray) -> dict:
             "loss": float(tf.reduce_mean(tf.keras.losses.binary_crossentropy(targets, scores)).numpy())}
 
 
-def comparison_matches(draws: list[dict], target_index: int, weights: np.ndarray) -> np.ndarray:
-    history = draws[:target_index]
-    forbidden = {tuple(draw["numbers"]) for draw in history}
+def lstm_comparison_matches(
+    draws: list[dict],
+    target_index: int,
+    weights: np.ndarray,
+    forbidden: set[tuple[int, ...]] | frozenset[tuple[int, ...]] | None = None,
+) -> np.ndarray:
+    """특정 회차에서 LSTM/재학습 가중치만 평가한다 (불필요한 균등·통계 재추출 생략)."""
+    if forbidden is None:
+        forbidden = {tuple(draw["numbers"]) for draw in draws[:target_index]}
     winning = set(draws[target_index]["numbers"])
+    counts = ball_counts(weights)
+    round_offset = draws[target_index]["round"] * 100
+    result = np.zeros((len(EVALUATION_SEEDS), COMPARISON_SETS))
+    for seed_index, seed in enumerate(EVALUATION_SEEDS):
+        group = generate_weighted_sets(counts, np.random.default_rng(seed + round_offset), COMPARISON_SETS, forbidden)
+        result[seed_index] = [len(winning & set(numbers)) for numbers in group]
+    return result
+
+
+def comparison_matches(
+    draws: list[dict],
+    target_index: int,
+    weights: np.ndarray,
+    forbidden: set[tuple[int, ...]] | frozenset[tuple[int, ...]] | None = None,
+) -> np.ndarray:
+    history = draws[:target_index]
+    if forbidden is None:
+        forbidden = {tuple(draw["numbers"]) for draw in history}
+    winning = set(draws[target_index]["numbers"])
+    uniform_w = np.ones(NUM_RANGE, dtype=np.float64)
+    stat_w = stat_weights(history)
+    lstm_w = ball_counts(weights)
+    round_offset = draws[target_index]["round"] * 100
     result = np.zeros((3, len(EVALUATION_SEEDS), COMPARISON_SETS))
     for seed_index, seed in enumerate(EVALUATION_SEEDS):
-        seed = seed + draws[target_index]["round"] * 100
-        groups = [
-            generate_weighted_sets(np.ones(NUM_RANGE), np.random.default_rng(seed), COMPARISON_SETS, forbidden),
-            [r["numbers"] for r in stat_recommendations(history, np.random.default_rng(seed), COMPARISON_SETS)],
-            [r["numbers"] for r in lstm_recommendations(weights, np.random.default_rng(seed), COMPARISON_SETS, forbidden)],
-        ]
+        run_seed = seed + round_offset
+        groups = (
+            generate_weighted_sets(uniform_w, np.random.default_rng(run_seed), COMPARISON_SETS, forbidden),
+            generate_weighted_sets(stat_w, np.random.default_rng(run_seed), COMPARISON_SETS, forbidden),
+            generate_weighted_sets(lstm_w, np.random.default_rng(run_seed), COMPARISON_SETS, forbidden),
+        )
         for method, group in enumerate(groups):
             result[method, seed_index] = [len(winning & set(numbers)) for numbers in group]
     return result
@@ -831,8 +934,10 @@ def selftest() -> int:
     assert summary["threePlusHits"] == previous["threePlusHits"] + (hits >= 3)
     assert np.isclose(summary["meanMatches"] * 10, previous["meanMatches"] * 9 + hits, atol=0.001)
     weights = np.linspace(0, 1, NUM_RANGE)
-    assert np.array_equal(comparison_matches(draws, 205, weights),
-                          comparison_matches(draws[:206], 205, weights))
+    assert np.array_equal(draws_to_multihot(draws, dtype=np.float32), vectors)
+    comp_205 = comparison_matches(draws, 205, weights)
+    assert np.array_equal(comp_205, comparison_matches(draws[:206], 205, weights))
+    assert np.array_equal(lstm_comparison_matches(draws, 205, weights), comp_205[2])
     comparison = comparison_matches(draws, 205, np.ones(NUM_RANGE))
     assert np.array_equal(comparison[0], comparison[2])
     matches = np.asarray([[[0, 3]], [[1, 4]]])
@@ -1006,7 +1111,7 @@ def main() -> int:
     tf.config.experimental.enable_op_determinism()
     draws = load_draws(DATA_PATH)
     source_latest = draws[-1]["round"]
-    vectors = np.stack([to_multihot(d["numbers"]) for d in draws])
+    vectors = draws_to_multihot(draws, dtype=np.float32)
     x, y = build_dataset(vectors, args.window)
     train_end, test_start = chronological_split(len(x))
     model = build_number_model(tf, args.window)
@@ -1056,7 +1161,7 @@ def main() -> int:
     cal_refit_test = apply_temperature(refit_test, calibration_temp)
     refit_weights = apply_temperature(refit_weights, calibration_temp)
     refit_matches = np.asarray([
-        comparison_matches(draws, args.window + test_start + offset, weights)[2]
+        lstm_comparison_matches(draws, args.window + test_start + offset, weights)
         for offset, weights in enumerate(cal_refit_test)
     ])
     comparison = {
@@ -1102,12 +1207,12 @@ def main() -> int:
     selected = reserved | {tuple(rec["numbers"]) for rec in refit}
     stats = stat_recommendations(draws, round_rng(source_latest + 1, 4), forbidden=selected)
     selected |= {tuple(rec["numbers"]) for rec in stats}
-    unpopular = unpopular_recommendation(draws, round_rng(source_latest + 1, 6), selected)
+    prize_weights = unpopular_weights(draws)
+    unpopular = unpopular_recommendation(draws, round_rng(source_latest + 1, 6), selected, weights=prize_weights)
     if args.full_spread:
         recommendations = full_spread_recommendations(round_rng(source_latest + 1, 7), forbidden=historical)
     else:
         recommendations = lstm + refit + stats + backtest_recs + unpopular
-    prize_weights = unpopular_weights(draws)
     number_sets = [set(rec["numbers"]) for rec in recommendations]
     if len({tuple(rec["numbers"]) for rec in recommendations}) != len(recommendations):
         raise ValueError("duplicate recommendation in bundle")

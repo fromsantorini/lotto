@@ -450,6 +450,38 @@
     const DATA_URL = "lotto-data.json";
     const LSTM_URL = "lstm-prediction.json";
     const LSTM_HISTORY_URL = "lstm-prediction-history.json";
+    const CURRENCY_FORMATTER = new Intl.NumberFormat("ko-KR");
+    const DATE_TIME_FORMATTER = new Intl.DateTimeFormat("ko-KR", {
+      dateStyle: "medium",
+      timeStyle: "short"
+    });
+    const METHOD_LABELS = {
+      uniform: "균등 무작위",
+      "lstm-stateful-ball-weighted-v3": "LSTM",
+      "lstm-refit-5-v1": "LSTM 5회 단위 학습",
+      "lstm-refit-25-v1": "LSTM 25회 단위 학습",
+      "lstm-number-weighted-v2": "LSTM 번호별 점수 v2",
+      "weighted-statistical-v2": "통계",
+      "walk-forward-backtest-v2": "백테스트 (평균 적중)",
+      "walk-forward-backtest-v3": "백테스트 (3개 이상 적중률)",
+      "walk-forward-backtest-pattern-v1": "패턴 점수",
+      "unpopular-prize-v1": "비인기 조합",
+      "round-transition": "회차 전이",
+      "lstm-combination-best": "LSTM 최고 점수 조합",
+      "lstm-combination-diverse": "LSTM 다양성 조합",
+      "balanced-statistical": "통계 균형 조합",
+      "lstm-weighted-selection": "LSTM 가중 선택 v1",
+      "weighted-statistical": "통계 가중 선택 v1",
+      "walk-forward-backtest": "시간순 백테스트 선택 v1"
+    };
+    const COMPARISON_METHODS = new Set([
+      "uniform",
+      "weighted-statistical-v2",
+      "lstm-number-weighted-v2",
+      "lstm-stateful-ball-weighted-v3",
+      "lstm-refit-25-v1",
+      "lstm-refit-5-v1"
+    ]);
 
     const defaultState = {
       schemaVersion: 2,
@@ -490,15 +522,16 @@
     }
 
     function isValidDraw(draw) {
-      return Number.isInteger(draw.round)
-        && draw.round > 0
-        && Array.isArray(draw.numbers)
-        && draw.numbers.length === 6
-        && new Set(draw.numbers).size === 6
-        && draw.numbers.every((number) => Number.isInteger(number) && number >= 1 && number <= 45)
-        && Number.isInteger(draw.bonus)
-        && draw.bonus >= 1
-        && draw.bonus <= 45;
+      if (!Number.isInteger(draw.round) || draw.round <= 0
+        || !Array.isArray(draw.numbers) || draw.numbers.length !== 6
+        || !Number.isInteger(draw.bonus) || draw.bonus < 1 || draw.bonus > 45) return false;
+      const nums = draw.numbers;
+      for (let i = 0; i < 6; i += 1) {
+        const n = nums[i];
+        if (!Number.isInteger(n) || n < 1 || n > 45) return false;
+        for (let j = 0; j < i; j += 1) if (nums[j] === n) return false;
+      }
+      return true;
     }
 
     function loadState() {
@@ -659,51 +692,43 @@
       return numbers.reduce((total, number) => total + number, 0);
     }
 
-    function countOddEven(numbers) {
-      const odd = numbers.filter((number) => number % 2 === 1).length;
-      return { odd, even: numbers.length - odd };
-    }
-
-    function countLowHigh(numbers) {
-      const low = numbers.filter((number) => number <= 22).length;
-      return { low, high: numbers.length - low };
-    }
-
-    function createEmptyFrequency() {
-      return Array.from({ length: 45 }, (_, index) => ({
+    function calculateStats(draws, limit = draws.length) {
+      const count = Math.min(limit, draws.length);
+      const frequency = Array.from({ length: 45 }, (_, index) => ({
         number: index + 1,
         count: 0,
         bonusCount: 0
       }));
-    }
-
-    function calculateStats(draws, limit = draws.length) {
-      const selectedDraws = draws.slice(0, limit);
-      const frequency = createEmptyFrequency();
-      const sums = [];
       let oddTotal = 0;
       let evenTotal = 0;
       let lowTotal = 0;
       let highTotal = 0;
+      let sumTotal = 0;
+      let minSum = Infinity;
+      let maxSum = -Infinity;
 
-      selectedDraws.forEach((draw) => {
-        draw.numbers.forEach((number) => {
+      for (let i = 0; i < count; i += 1) {
+        const draw = draws[i];
+        const numbers = draw.numbers;
+        let drawSum = 0;
+        for (let j = 0; j < numbers.length; j += 1) {
+          const number = numbers[j];
           frequency[number - 1].count += 1;
-        });
+          if (number & 1) oddTotal += 1;
+          else evenTotal += 1;
+          if (number <= 22) lowTotal += 1;
+          else highTotal += 1;
+          drawSum += number;
+        }
         frequency[draw.bonus - 1].bonusCount += 1;
+        sumTotal += drawSum;
+        if (drawSum < minSum) minSum = drawSum;
+        if (drawSum > maxSum) maxSum = drawSum;
+      }
 
-        const oddEven = countOddEven(draw.numbers);
-        const lowHigh = countLowHigh(draw.numbers);
-        oddTotal += oddEven.odd;
-        evenTotal += oddEven.even;
-        lowTotal += lowHigh.low;
-        highTotal += lowHigh.high;
-        sums.push(sumNumbers(draw.numbers));
-      });
-
-      const drawCount = selectedDraws.length || 1;
+      const drawCount = count || 1;
       return {
-        drawCount: selectedDraws.length,
+        drawCount: count,
         frequency,
         hotNumbers: [...frequency].sort((a, b) => b.count - a.count || a.number - b.number).slice(0, 10),
         coldNumbers: [...frequency].sort((a, b) => a.count - b.count || a.number - b.number).slice(0, 10),
@@ -711,9 +736,9 @@
         averageEven: evenTotal / drawCount,
         averageLow: lowTotal / drawCount,
         averageHigh: highTotal / drawCount,
-        averageSum: sums.length ? sums.reduce((a, b) => a + b, 0) / sums.length : 0,
-        minSum: sums.length ? Math.min(...sums) : 0,
-        maxSum: sums.length ? Math.max(...sums) : 0
+        averageSum: count ? sumTotal / count : 0,
+        minSum: count ? minSum : 0,
+        maxSum: count ? maxSum : 0
       };
     }
 
@@ -726,99 +751,87 @@
       return "낙첨";
     }
 
-    function parseNumberInput(value) {
-      const numbers = value
-        .split(/[,\s]+/)
-        .map((token) => token.trim())
-        .filter(Boolean)
-        .map(Number);
-
-      const unique = [...new Set(numbers)];
-      const invalid = unique.filter((number) => !Number.isInteger(number) || number < 1 || number > 45);
-      if (invalid.length > 0) return { ok: false, error: "번호는 1부터 45 사이여야 합니다.", numbers: [] };
-      if (unique.length === 0) return { ok: false, error: "분석할 번호를 입력하세요.", numbers: [] };
-      return { ok: true, error: "", numbers: unique };
+    function buildRoundMap(draws) {
+      const byRound = new Map();
+      for (let i = 0; i < draws.length; i += 1) byRound.set(draws[i].round, draws[i]);
+      return byRound;
     }
 
-    function drawMatchesPattern(draw, numbers, mode) {
-      if (mode === "all") return numbers.every((number) => draw.numbers.includes(number));
-      return numbers.some((number) => draw.numbers.includes(number));
+    function fillTopNumbers(scores, limit, outNums, outScores) {
+      let count = 0;
+      for (let n = 1; n <= 45; n += 1) {
+        const score = scores[n];
+        if (score <= 0 || (count === limit && score <= outScores[limit - 1])) continue;
+        let pos = count < limit ? count++ : limit - 1;
+        while (pos > 0 && score > outScores[pos - 1]) {
+          outScores[pos] = outScores[pos - 1];
+          outNums[pos] = outNums[pos - 1];
+          pos -= 1;
+        }
+        outScores[pos] = score;
+        outNums[pos] = n;
+      }
+      return count;
     }
 
-    function analyzeNextDraws(draws, numbers, mode) {
-      const byRound = new Map(draws.map((draw) => [draw.round, draw]));
-      const matchedBaseDraws = draws
-        .filter((draw) => drawMatchesPattern(draw, numbers, mode))
-        .sort((a, b) => a.round - b.round);
-      const nextDraws = matchedBaseDraws
-        .map((draw) => byRound.get(draw.round + 1))
-        .filter(Boolean)
-        .sort((a, b) => b.round - a.round);
-
-      return {
-        inputNumbers: numbers,
-        mode,
-        matchedBaseDraws,
-        nextDraws,
-        stats: calculateStats(nextDraws, nextDraws.length)
-      };
+    function topNumbersFromScores(scores, limit) {
+      const nums = new Int32Array(limit);
+      const best = new Float64Array(limit);
+      return Array.from(nums.subarray(0, fillTopNumbers(scores, limit, nums, best)));
     }
 
     function analyzeLatestNumberFollowers(draws, recentLimit = Number.POSITIVE_INFINITY) {
       const latest = draws[0];
       if (!latest) return [];
 
-      const byRound = new Map(draws.map((draw) => [draw.round, draw]));
-      return latest.numbers.map((number) => {
-        const allMatchedPairs = draws
-          .filter((draw) => draw.round !== latest.round && draw.numbers.includes(number))
-          .map((draw) => ({
-            baseDraw: draw,
-            nextDraw: byRound.get(draw.round + 1)
-          }))
-          .filter((item) => item.nextDraw)
-          .sort((a, b) => b.baseDraw.round - a.baseDraw.round);
+      const byRound = buildRoundMap(draws);
+      const latestSlot = new Int8Array(46).fill(-1);
+      latest.numbers.forEach((number, slot) => { latestSlot[number] = slot; });
+      const buckets = latest.numbers.map(() => []);
 
-        const matchedPairs = Number.isFinite(recentLimit)
-          ? allMatchedPairs.slice(0, recentLimit)
-          : allMatchedPairs;
+      for (let i = 0; i < draws.length; i += 1) {
+        const draw = draws[i];
+        if (draw.round === latest.round) continue;
+        const nextDraw = byRound.get(draw.round + 1);
+        if (!nextDraw) continue;
+        let weight = 0;
+        for (const n of draw.numbers) if (latestSlot[n] >= 0) weight += 1;
+        if (!weight) continue;
+        for (const n of draw.numbers) {
+          const slot = latestSlot[n];
+          if (slot >= 0) buckets[slot].push({ baseDraw: draw, nextDraw, weight });
+        }
+      }
 
-        const nextDraws = matchedPairs.map((item) => item.nextDraw);
+      const weightedScores = new Int32Array(46);
+      return latest.numbers.map((number, slot) => {
+        buckets[slot].sort((a, b) => b.baseDraw.round - a.baseDraw.round);
+        const matched = Number.isFinite(recentLimit) ? buckets[slot].slice(0, recentLimit) : buckets[slot];
+        const nextDraws = new Array(matched.length);
+        weightedScores.fill(0);
+        for (let i = 0; i < matched.length; i += 1) {
+          const item = matched[i];
+          nextDraws[i] = item.nextDraw;
+          for (const n of item.nextDraw.numbers) weightedScores[n] += item.weight;
+        }
+
         const stats = calculateStats(nextDraws, nextDraws.length);
-        const topNextNumbers = [...stats.frequency]
+        const topNextNumbers = stats.frequency
           .filter((item) => item.count > 0)
           .sort((a, b) => b.count - a.count || a.number - b.number)
           .slice(0, 6);
-        const repeatedLatestNumbers = topNextNumbers
-          .filter((item) => latest.numbers.includes(item.number))
-          .map((item) => item.number);
-        // 기준 회차가 최신 6개와 많이 겹칠수록 그 다음 회차 번호를 크게 반영한다.
-        const weightedScores = new Map();
-        matchedPairs.forEach(({ baseDraw, nextDraw }) => {
-          const weight = baseDraw.numbers.filter((item) => latest.numbers.includes(item)).length;
-          nextDraw.numbers.forEach((item) => weightedScores.set(item, (weightedScores.get(item) || 0) + weight));
-        });
-        const weightedTopNumbers = [...weightedScores]
-          .sort((a, b) => b[1] - a[1] || a[0] - b[0])
-          .slice(0, 3)
-          .map(([item]) => item);
-
         return {
           number,
-          sampleCount: matchedPairs.length,
+          sampleCount: matched.length,
           sampleLimit: recentLimit,
-          matchedPairs,
+          matchedPairs: matched.map(({ baseDraw, nextDraw }) => ({ baseDraw, nextDraw })),
           nextDraws,
           stats,
           topNextNumbers,
-          repeatedLatestNumbers,
-          weightedTopNumbers
+          repeatedLatestNumbers: topNextNumbers.filter((item) => latestSlot[item.number] >= 0).map((item) => item.number),
+          weightedTopNumbers: topNumbersFromScores(weightedScores, 3)
         };
       });
-    }
-
-    function expectedMainNumberCount(drawCount) {
-      return drawCount * (6 / 45);
     }
 
     function zScore(observed, expected, probability) {
@@ -845,300 +858,250 @@
       return "무작위 범위";
     }
 
-    function analyzeNumberFrequencySignificance(draws) {
-      const stats = calculateStats(draws, draws.length);
-      const expected = expectedMainNumberCount(stats.drawCount);
-      const probability = 6 / 45;
-
-      return stats.frequency.map((item) => {
-        const z = zScore(item.count, expected, probability);
-        const pValue = approximateTwoTailedPValue(z);
-        return {
-          number: item.number,
-          observed: item.count,
-          expected,
-          z,
-          pValue,
-          label: significanceLabel(pValue, stats.drawCount)
-        };
-      }).sort((a, b) => Math.abs(b.z) - Math.abs(a.z));
-    }
+    const NUMBER_ZONES = [[1, 10], [11, 20], [21, 30], [31, 40], [41, 45]];
+    const EXPECTED_CARRY_OVER_RATE = 1 - (39 * 38 * 37 * 36 * 35 * 34) / (45 * 44 * 43 * 42 * 41 * 40);
 
     function analyzePairCooccurrence(draws) {
-      const pairCounts = new Map();
-      draws.forEach((draw) => {
-        draw.numbers.forEach((a, index) => {
-          draw.numbers.slice(index + 1).forEach((b) => {
-            const key = `${a}-${b}`;
-            pairCounts.set(key, (pairCounts.get(key) || 0) + 1);
-          });
-        });
-      });
-
-      const expected = draws.length * (15 / 990);
-      return [...pairCounts.entries()].map(([key, count]) => {
-        const z = zScore(count, expected, 15 / 990);
+      const counts = new Int32Array(46 * 46);
+      const order = new Int32Array(990);
+      let orderLen = 0;
+      for (let i = 0; i < draws.length; i += 1) {
+        const nums = draws[i].numbers;
+        for (let j = 0; j < nums.length; j += 1) {
+          const row = nums[j] * 46;
+          for (let k = j + 1; k < nums.length; k += 1) {
+            const idx = row + nums[k];
+            if (counts[idx] === 0) order[orderLen++] = idx;
+            counts[idx] += 1;
+          }
+        }
+      }
+      const prob = 15 / 990;
+      const expected = draws.length * prob;
+      const pairs = new Array(orderLen);
+      for (let i = 0; i < orderLen; i += 1) {
+        const idx = order[i];
+        const observed = counts[idx];
+        const z = zScore(observed, expected, prob);
         const pValue = approximateTwoTailedPValue(z);
-        return {
-          pair: key.split("-").map(Number),
-          observed: count,
+        pairs[i] = {
+          pair: [Math.floor(idx / 46), idx % 46],
+          observed,
           expected,
           z,
           pValue,
           label: significanceLabel(pValue, draws.length)
         };
-      }).sort((a, b) => Math.abs(b.z) - Math.abs(a.z)).slice(0, 10);
+      }
+      return pairs.sort((a, b) => Math.abs(b.z) - Math.abs(a.z)).slice(0, 10);
     }
 
-    function analyzeStructuralPatterns(draws) {
-      const consecutiveCount = draws.filter((draw) => (
-        draw.numbers.some((number, index, numbers) => index > 0 && number === numbers[index - 1] + 1)
-      )).length;
-      const sums = draws.map((draw) => sumNumbers(draw.numbers));
-      return {
-        drawCount: draws.length,
-        consecutiveCount,
-        consecutiveRate: draws.length ? consecutiveCount / draws.length : 0,
-        averageSum: sums.length ? sums.reduce((a, b) => a + b, 0) / sums.length : 0,
-        minSum: sums.length ? Math.min(...sums) : 0,
-        maxSum: sums.length ? Math.max(...sums) : 0
-      };
-    }
+    function analyzeSequentialLinks(draws, byRound) {
+      const neighborCounts = new Int32Array(46);
+      const carryDistribution = [0, 0, 0, 0];
+      const present = new Uint8Array(46);
+      let neighborBase = 0;
+      let neighborMatched = 0;
+      let carryBase = 0;
+      let carryOverlapTotal = 0;
 
-    function analyzeLastDigitPatterns(draws, recentLimit = 5) {
-      const digitCounts = Array.from({ length: 10 }, (_, digit) => ({
-        digit,
-        count: 0,
-        recentCount: 0,
-        duplicateTwoPlusDraws: 0,
-        duplicateThreePlusDraws: 0
-      }));
-      const recentDraws = draws.slice(0, recentLimit);
-
-      draws.forEach((draw) => {
-        const perDraw = new Map();
-        draw.numbers.forEach((number) => {
-          const digit = number % 10;
-          digitCounts[digit].count += 1;
-          perDraw.set(digit, (perDraw.get(digit) || 0) + 1);
-        });
-        perDraw.forEach((count, digit) => {
-          if (count >= 2) digitCounts[digit].duplicateTwoPlusDraws += 1;
-          if (count >= 3) digitCounts[digit].duplicateThreePlusDraws += 1;
-        });
-      });
-
-      recentDraws.forEach((draw) => {
-        draw.numbers.forEach((number) => {
-          digitCounts[number % 10].recentCount += 1;
-        });
-      });
-
-      return {
-        recentLimit,
-        digits: digitCounts.map((item) => ({
-          ...item,
-          share: draws.length ? item.count / (draws.length * 6) : 0,
-          recentShare: recentDraws.length ? item.recentCount / (recentDraws.length * 6) : 0
-        })),
-        topDigits: [...digitCounts].sort((a, b) => b.count - a.count).slice(0, 5),
-        recentStrongDigits: digitCounts
-          .map((item) => ({
-            digit: item.digit,
-            delta: (recentDraws.length ? item.recentCount / (recentDraws.length * 6) : 0)
-              - (draws.length ? item.count / (draws.length * 6) : 0)
-          }))
-          .sort((a, b) => b.delta - a.delta)
-          .slice(0, 5)
-      };
-    }
-
-    function getConsecutiveRuns(numbers) {
-      const sorted = [...numbers].sort((a, b) => a - b);
-      const runs = [];
-      let current = [sorted[0]];
-
-      for (let index = 1; index < sorted.length; index += 1) {
-        if (sorted[index] === sorted[index - 1] + 1) {
-          current.push(sorted[index]);
-        } else {
-          if (current.length >= 2) runs.push(current);
-          current = [sorted[index]];
+      for (let i = 0; i < draws.length; i += 1) {
+        const draw = draws[i];
+        const nums = draw.numbers;
+        const len = nums.length;
+        const nextDraw = byRound.get(draw.round + 1);
+        if (nextDraw) {
+          neighborBase += 1;
+          const nextNums = nextDraw.numbers;
+          for (let j = 0; j < nextNums.length; j += 1) present[nextNums[j]] = 1;
+          let hit = false;
+          for (let j = 0; j < len; j += 1) {
+            const n = nums[j];
+            if (n > 1 && present[n - 1]) { hit = true; neighborCounts[n - 1] += 1; }
+            if (n < 45 && present[n + 1]) { hit = true; neighborCounts[n + 1] += 1; }
+          }
+          if (hit) neighborMatched += 1;
+          for (let j = 0; j < nextNums.length; j += 1) present[nextNums[j]] = 0;
+        }
+        const prevDraw = byRound.get(draw.round - 1);
+        if (prevDraw) {
+          carryBase += 1;
+          const prevNums = prevDraw.numbers;
+          for (let j = 0; j < prevNums.length; j += 1) present[prevNums[j]] = 1;
+          let overlap = 0;
+          for (let j = 0; j < len; j += 1) overlap += present[nums[j]];
+          for (let j = 0; j < prevNums.length; j += 1) present[prevNums[j]] = 0;
+          carryOverlapTotal += overlap;
+          carryDistribution[overlap < 3 ? overlap : 3] += 1;
         }
       }
-      if (current.length >= 2) runs.push(current);
-      return runs;
-    }
 
-    function analyzeConsecutivePatterns(draws, recentLimit = 100) {
-      const pairCounts = new Map();
-      const summary = { twoPlus: 0, threePlus: 0, fourPlus: 0 };
-      const recentDraws = draws.slice(0, recentLimit);
-      let recentTwoPlus = 0;
-
-      draws.forEach((draw) => {
-        const runs = getConsecutiveRuns(draw.numbers);
-        if (runs.some((run) => run.length >= 2)) summary.twoPlus += 1;
-        if (runs.some((run) => run.length >= 3)) summary.threePlus += 1;
-        if (runs.some((run) => run.length >= 4)) summary.fourPlus += 1;
-
-        runs.forEach((run) => {
-          for (let index = 1; index < run.length; index += 1) {
-            const key = `${run[index - 1]}-${run[index]}`;
-            pairCounts.set(key, (pairCounts.get(key) || 0) + 1);
-          }
-        });
-      });
-
-      recentDraws.forEach((draw) => {
-        if (getConsecutiveRuns(draw.numbers).some((run) => run.length >= 2)) recentTwoPlus += 1;
-      });
-
-      const overallTwoPlusRate = draws.length ? summary.twoPlus / draws.length : 0;
-      const recentTwoPlusRate = recentDraws.length ? recentTwoPlus / recentDraws.length : 0;
-      const trendRatio = overallTwoPlusRate > 0 ? recentTwoPlusRate / overallTwoPlusRate : 0;
-      const estimatedNextRate = overallTwoPlusRate > 0
-        ? Math.min(1, Math.max(0, overallTwoPlusRate * trendRatio))
-        : recentTwoPlusRate;
+      const topNeighbors = [];
+      for (let n = 1; n <= 45; n += 1) {
+        if (neighborCounts[n] > 0) topNeighbors.push({ number: n, count: neighborCounts[n] });
+      }
+      topNeighbors.sort((a, b) => b.count - a.count || a.number - b.number);
 
       return {
-        recentLimit,
-        summary,
-        overallTwoPlusRate,
-        recentTwoPlusRate,
-        trendRatio,
-        estimatedNextRate,
-        topPairs: [...pairCounts.entries()]
-          .map(([key, count]) => ({ pair: key.split("-").map(Number), count }))
-          .sort((a, b) => b.count - a.count)
-          .slice(0, 10)
-      };
-    }
-
-    function analyzeNeighborFollowers(draws) {
-      const byRound = new Map(draws.map((draw) => [draw.round, draw]));
-      const neighborCounts = new Map();
-      let baseCount = 0;
-      let matchedNextDrawCount = 0;
-
-      draws.forEach((draw) => {
-        const nextDraw = byRound.get(draw.round + 1);
-        if (!nextDraw) return;
-        baseCount += 1;
-
-        const hits = new Set();
-        draw.numbers.forEach((number) => {
-          [number - 1, number + 1]
-            .filter((candidate) => candidate >= 1 && candidate <= 45)
-            .forEach((candidate) => {
-              if (nextDraw.numbers.includes(candidate)) {
-                hits.add(candidate);
-                neighborCounts.set(candidate, (neighborCounts.get(candidate) || 0) + 1);
-              }
-            });
-        });
-
-        if (hits.size > 0) matchedNextDrawCount += 1;
-      });
-
-      return {
-        baseCount,
-        matchedNextDrawCount,
-        hitRate: baseCount ? matchedNextDrawCount / baseCount : 0,
-        topNeighbors: [...neighborCounts.entries()]
-          .map(([number, count]) => ({ number, count }))
-          .sort((a, b) => b.count - a.count || a.number - b.number)
-          .slice(0, 10)
-      };
-    }
-
-    function analyzeCarryOver(draws) {
-      const byRound = new Map(draws.map((draw) => [draw.round, draw]));
-      const distribution = [0, 0, 0, 0]; // 겹침 0개 / 1개 / 2개 / 3개 이상
-      let baseCount = 0;
-      let overlapTotal = 0;
-
-      draws.forEach((draw) => {
-        const prev = byRound.get(draw.round - 1);
-        if (!prev) return;
-        baseCount += 1;
-        const overlap = draw.numbers.filter((number) => prev.numbers.includes(number)).length;
-        overlapTotal += overlap;
-        distribution[Math.min(overlap, 3)] += 1;
-      });
-
-      // 이론값: 직전 회차 6개 중 하나 이상이 다시 나올 확률 = 1 - C(39,6)/C(45,6)
-      const expectedAtLeastOneRate = 1 - (39 * 38 * 37 * 36 * 35 * 34) / (45 * 44 * 43 * 42 * 41 * 40);
-      return {
-        baseCount,
-        averageOverlap: baseCount ? overlapTotal / baseCount : 0,
-        atLeastOneRate: baseCount ? (baseCount - distribution[0]) / baseCount : 0,
-        expectedAtLeastOneRate,
-        distribution,
-        latestNumbers: draws[0] ? draws[0].numbers : []
-      };
-    }
-
-    const NUMBER_ZONES = [[1, 10], [11, 20], [21, 30], [31, 40], [41, 45]];
-
-    function analyzeZoneDistribution(draws, recentLimit = 20) {
-      const recentDraws = draws.slice(0, recentLimit);
-      const countZones = (list) => {
-        const counts = NUMBER_ZONES.map(() => 0);
-        list.forEach((draw) => draw.numbers.forEach((number) => {
-          counts[NUMBER_ZONES.findIndex(([low, high]) => number >= low && number <= high)] += 1;
-        }));
-        return counts;
-      };
-      const overallCounts = countZones(draws);
-      const recentCounts = countZones(recentDraws);
-
-      return {
-        recentLimit: recentDraws.length,
-        zones: NUMBER_ZONES.map(([low, high], index) => ({
-          label: `${low}~${high}`,
-          expectedPerDraw: (6 * (high - low + 1)) / 45,
-          overallPerDraw: draws.length ? overallCounts[index] / draws.length : 0,
-          recentPerDraw: recentDraws.length ? recentCounts[index] / recentDraws.length : 0
-        }))
-      };
-    }
-
-    function analyzeNumberGaps(draws) {
-      const latestRound = draws[0] ? draws[0].round : 0;
-      const lastSeen = new Map();
-      draws.forEach((draw) => {
-        draw.numbers.forEach((number) => {
-          if (!lastSeen.has(number)) lastSeen.set(number, draw.round);
-        });
-      });
-
-      const gaps = Array.from({ length: 45 }, (_, index) => {
-        const number = index + 1;
-        const seenRound = lastSeen.get(number);
-        return {
-          number,
-          gap: seenRound === undefined ? draws.length : latestRound - seenRound
-        };
-      });
-
-      return {
-        averageExpectedGap: 45 / 6,
-        longestAbsent: [...gaps].sort((a, b) => b.gap - a.gap || a.number - b.number).slice(0, 10)
+        neighborFollowers: {
+          baseCount: neighborBase,
+          matchedNextDrawCount: neighborMatched,
+          hitRate: neighborBase ? neighborMatched / neighborBase : 0,
+          topNeighbors: topNeighbors.slice(0, 10)
+        },
+        carryOver: {
+          baseCount: carryBase,
+          averageOverlap: carryBase ? carryOverlapTotal / carryBase : 0,
+          atLeastOneRate: carryBase ? (carryBase - carryDistribution[0]) / carryBase : 0,
+          expectedAtLeastOneRate: EXPECTED_CARRY_OVER_RATE,
+          distribution: carryDistribution,
+          latestNumbers: draws.length ? draws[0].numbers : []
+        }
       };
     }
 
     function findStatisticalPatterns(draws) {
+      const n = draws.length;
+      const recentDigits = Math.min(5, n);
+      const recentConsec = Math.min(100, n);
+      const recentZones = Math.min(20, n);
+
+      const numFreq = new Int32Array(46);
+      const digitCounts = Array.from({ length: 10 }, (_, digit) => ({
+        digit, count: 0, recentCount: 0, duplicateTwoPlusDraws: 0, duplicateThreePlusDraws: 0
+      }));
+      const perDrawDigits = new Uint8Array(10);
+      const consecCounts = new Int32Array(46);
+      const consecOrder = new Int32Array(45);
+      let consecOrderLen = 0;
+      const summary = { twoPlus: 0, threePlus: 0, fourPlus: 0 };
+      let recentTwoPlus = 0;
+      let sumTotal = 0;
+      let minSum = Infinity;
+      let maxSum = -Infinity;
+      const zoneOverall = new Int32Array(5);
+      const zoneRecent = new Int32Array(5);
+      const lastSeen = new Int32Array(46).fill(-1);
+      let seenDistinct = 0;
+
+      for (let i = 0; i < n; i += 1) {
+        const draw = draws[i];
+        const nums = draw.numbers;
+        perDrawDigits.fill(0);
+        let drawSum = 0;
+        let runLen = 1;
+        let maxRun = 1;
+
+        for (let j = 0; j < nums.length; j += 1) {
+          const a = nums[j];
+          numFreq[a] += 1;
+          drawSum += a;
+          const digit = a % 10;
+          digitCounts[digit].count += 1;
+          perDrawDigits[digit] += 1;
+          if (i < recentDigits) digitCounts[digit].recentCount += 1;
+          const zone = Math.floor((a - 1) / 10);
+          zoneOverall[zone] += 1;
+          if (i < recentZones) zoneRecent[zone] += 1;
+          if (seenDistinct < 45 && lastSeen[a] === -1) { lastSeen[a] = draw.round; seenDistinct += 1; }
+          if (j > 0) {
+            if (a === nums[j - 1] + 1) {
+              runLen += 1;
+              if (runLen > maxRun) maxRun = runLen;
+              const prev = nums[j - 1];
+              if (consecCounts[prev] === 0) consecOrder[consecOrderLen++] = prev;
+              consecCounts[prev] += 1;
+            } else {
+              runLen = 1;
+            }
+          }
+        }
+        for (let d = 0; d < 10; d += 1) {
+          if (perDrawDigits[d] >= 2) digitCounts[d].duplicateTwoPlusDraws += 1;
+          if (perDrawDigits[d] >= 3) digitCounts[d].duplicateThreePlusDraws += 1;
+        }
+        sumTotal += drawSum;
+        if (drawSum < minSum) minSum = drawSum;
+        if (drawSum > maxSum) maxSum = drawSum;
+        if (maxRun >= 2) { summary.twoPlus += 1; if (i < recentConsec) recentTwoPlus += 1; }
+        if (maxRun >= 3) summary.threePlus += 1;
+        if (maxRun >= 4) summary.fourPlus += 1;
+      }
+
+      const mainProb = 6 / 45;
+      const expectedMain = n * mainProb;
+      const numberFrequency = Array.from({ length: 45 }, (_, index) => {
+        const number = index + 1;
+        const observed = numFreq[number];
+        const z = zScore(observed, expectedMain, mainProb);
+        const pValue = approximateTwoTailedPValue(z);
+        return { number, observed, expected: expectedMain, z, pValue, label: significanceLabel(pValue, n) };
+      }).sort((a, b) => Math.abs(b.z) - Math.abs(a.z)).slice(0, 12);
+
+      const consecPairs = Array.from(consecOrder.subarray(0, consecOrderLen), (a) => ({
+        pair: [a, a + 1], count: consecCounts[a]
+      })).sort((a, b) => b.count - a.count).slice(0, 10);
+
+      const overallTwoPlusRate = n ? summary.twoPlus / n : 0;
+      const recentTwoPlusRate = recentConsec ? recentTwoPlus / recentConsec : 0;
+      const trendRatio = overallTwoPlusRate > 0 ? recentTwoPlusRate / overallTwoPlusRate : 0;
+      const latestRound = n ? draws[0].round : 0;
+      const { neighborFollowers, carryOver } = analyzeSequentialLinks(draws, buildRoundMap(draws));
+
       return {
-        numberFrequency: analyzeNumberFrequencySignificance(draws).slice(0, 12),
+        numberFrequency,
         pairCooccurrence: analyzePairCooccurrence(draws),
-        structural: analyzeStructuralPatterns(draws),
-        lastDigits: analyzeLastDigitPatterns(draws),
-        consecutive: analyzeConsecutivePatterns(draws),
-        neighborFollowers: analyzeNeighborFollowers(draws),
-        carryOver: analyzeCarryOver(draws),
-        zoneDistribution: analyzeZoneDistribution(draws),
-        numberGaps: analyzeNumberGaps(draws)
+        structural: {
+          drawCount: n,
+          consecutiveCount: summary.twoPlus,
+          consecutiveRate: overallTwoPlusRate,
+          averageSum: n ? sumTotal / n : 0,
+          minSum: n ? minSum : 0,
+          maxSum: n ? maxSum : 0
+        },
+        lastDigits: {
+          recentLimit: 5,
+          digits: digitCounts.map((item) => ({
+            ...item,
+            share: n ? item.count / (n * 6) : 0,
+            recentShare: recentDigits ? item.recentCount / (recentDigits * 6) : 0
+          })),
+          topDigits: [...digitCounts].sort((a, b) => b.count - a.count).slice(0, 5),
+          recentStrongDigits: digitCounts
+            .map((item) => ({
+              digit: item.digit,
+              delta: (recentDigits ? item.recentCount / (recentDigits * 6) : 0) - (n ? item.count / (n * 6) : 0)
+            }))
+            .sort((a, b) => b.delta - a.delta)
+            .slice(0, 5)
+        },
+        consecutive: {
+          recentLimit: 100,
+          summary,
+          overallTwoPlusRate,
+          recentTwoPlusRate,
+          trendRatio,
+          estimatedNextRate: overallTwoPlusRate > 0 ? Math.min(1, Math.max(0, overallTwoPlusRate * trendRatio)) : recentTwoPlusRate,
+          topPairs: consecPairs
+        },
+        neighborFollowers,
+        carryOver,
+        zoneDistribution: {
+          recentLimit: recentZones,
+          zones: NUMBER_ZONES.map(([low, high], index) => ({
+            label: `${low}~${high}`,
+            expectedPerDraw: (6 * (high - low + 1)) / 45,
+            overallPerDraw: n ? zoneOverall[index] / n : 0,
+            recentPerDraw: recentZones ? zoneRecent[index] / recentZones : 0
+          }))
+        },
+        numberGaps: {
+          averageExpectedGap: 45 / 6,
+          longestAbsent: Array.from({ length: 45 }, (_, index) => {
+            const number = index + 1;
+            return { number, gap: lastSeen[number] === -1 ? n : latestRound - lastSeen[number] };
+          }).sort((a, b) => b.gap - a.gap || a.number - b.number).slice(0, 10)
+        }
       };
     }
 
@@ -1156,39 +1119,20 @@
     }
 
     function formatCurrency(value) {
-      return new Intl.NumberFormat("ko-KR").format(value || 0);
+      return CURRENCY_FORMATTER.format(value || 0);
     }
 
     function formatDateTime(value) {
       if (!value) return "아직 갱신 전";
-      return new Intl.DateTimeFormat("ko-KR", {
-        dateStyle: "medium",
-        timeStyle: "short"
-      }).format(new Date(value));
+      return DATE_TIME_FORMATTER.format(new Date(value));
     }
 
     function formatPercent(value) {
       return `${(value * 100).toFixed(1)}%`;
     }
 
-    function safeTopNumbers(items, count = 3) {
-      return items.slice(0, count).map((item) => item.number);
-    }
-
     function formatEok(value) {
       return `${((value || 0) / 100000000).toFixed(1)}억원`;
-    }
-
-    function createBriefingModel(data, state) {
-      const stats = calculateStats(data.draws, state.preferences.statWindow);
-      return {
-        stats,
-        cards: [
-          { title: "최근 강세 번호", numbers: safeTopNumbers(stats.hotNumbers, 3) },
-          { title: "쉬어가는 번호", numbers: safeTopNumbers(stats.coldNumbers, 3) }
-        ],
-        followers: analyzeLatestNumberFollowers(data.draws)
-      };
     }
 
     const CURRENT_METHODS = [
@@ -1215,14 +1159,29 @@
         return;
       }
 
-      const allMatches = scored.flatMap((entry) => entry.result.matches);
-      const averageOf = (matches) => matches.reduce((total, match) => total + match.matchCount, 0) / matches.length;
-      const threePlusOf = (matches) => matches.filter((match) => match.matchCount >= 3).length;
-      const methodGroups = [...new Set(allMatches.map((match) => match.method))].map((method) => ({
-        method, matches: allMatches.filter((match) => match.method === method)
-      }));
-      const currentGroups = CURRENT_METHODS.map((method) => methodGroups.find((group) => group.method === method)).filter(Boolean);
-      const legacyGroups = methodGroups.filter((group) => !CURRENT_METHODS.includes(group.method));
+      const currentMethodSet = new Set(CURRENT_METHODS);
+      const groupsByMethod = new Map();
+      let overallBest = 0;
+      for (let i = 0; i < scored.length; i += 1) {
+        const matches = scored[i].result.matches;
+        for (let j = 0; j < matches.length; j += 1) {
+          const match = matches[j];
+          if (match.matchCount > overallBest) overallBest = match.matchCount;
+          let group = groupsByMethod.get(match.method);
+          if (!group) {
+            group = { method: match.method, total: 0, count: 0, threePlus: 0 };
+            groupsByMethod.set(match.method, group);
+          }
+          group.total += match.matchCount;
+          group.count += 1;
+          if (match.matchCount >= 3) group.threePlus += 1;
+        }
+      }
+      const currentGroups = CURRENT_METHODS.map((method) => groupsByMethod.get(method)).filter(Boolean);
+      const legacyGroups = [];
+      for (const group of groupsByMethod.values()) {
+        if (!currentMethodSet.has(group.method)) legacyGroups.push(group);
+      }
       const bestOf = (matches) => matches.reduce((best, match) => Math.max(best, match.matchCount), 0);
 
       panel.innerHTML = `
@@ -1231,17 +1190,17 @@
           <div class="stat-pills">
             <span class="stat-pill">${scored.length}회차</span>
             <span class="stat-pill">이론 0.80개</span>
-            <span class="stat-pill">최고 ${bestOf(allMatches)}개</span>
+            <span class="stat-pill">최고 ${overallBest}개</span>
           </div>
         </div>
         <div class="score-grid">
-          ${currentGroups.map((group) => `<div class="score-tile"><span>${methodLabel(group.method)}</span><strong>${averageOf(group.matches).toFixed(2)}</strong><small>${group.matches.length}세트 · 3개 이상 ${threePlusOf(group.matches)}</small></div>`).join("")}
+          ${currentGroups.map((group) => `<div class="score-tile"><span>${methodLabel(group.method)}</span><strong>${(group.total / group.count).toFixed(2)}</strong><small>${group.count}세트 · 3개 이상 ${group.threePlus}</small></div>`).join("")}
         </div>
         ${legacyGroups.length ? `
           <details class="fold">
             <summary>이전 버전</summary>
             <div class="stat-pills" style="margin-top:10px;">
-              ${legacyGroups.map((group) => `<span class="stat-pill">${methodLabel(group.method)} ${averageOf(group.matches).toFixed(2)}개 · ${group.matches.length}세트 · 3개 이상 ${threePlusOf(group.matches)}</span>`).join("")}
+              ${legacyGroups.map((group) => `<span class="stat-pill">${methodLabel(group.method)} ${(group.total / group.count).toFixed(2)}개 · ${group.count}세트 · 3개 이상 ${group.threePlus}</span>`).join("")}
             </div>
           </details>` : ""}
         <div class="history-batch-list">
@@ -1293,22 +1252,26 @@
       ` : "";
     }
 
-    function renderBriefing(data, state) {
+    function renderBriefing(data, state, precomputed = null) {
       const panel = document.querySelector("#briefingPanel");
       if (data.draws.length === 0) {
         panel.innerHTML = "";
         return;
       }
 
-      const briefing = createBriefingModel(data, state);
-      const { stats } = briefing;
+      const stats = precomputed?.windowStats || calculateStats(data.draws, state.preferences.statWindow);
+      const followers = precomputed?.latestFollowers || analyzeLatestNumberFollowers(data.draws);
+      const cards = [
+        { title: "최근 강세 번호", numbers: stats.hotNumbers.slice(0, 3).map((item) => item.number) },
+        { title: "쉬어가는 번호", numbers: stats.coldNumbers.slice(0, 3).map((item) => item.number) }
+      ];
       panel.innerHTML = `
         <div class="section-head">
           <h2>이번 주 브리핑</h2>
           <span class="stat-pill">최근 ${Math.min(stats.drawCount, state.preferences.statWindow)}회</span>
         </div>
         <div class="briefing-grid">
-          ${briefing.cards.map((card) => `
+          ${cards.map((card) => `
             <article class="briefing-card">
               <h3>${card.title}</h3>
               ${renderBalls(card.numbers)}
@@ -1325,7 +1288,7 @@
           <article class="briefing-card follow-card">
             <h3>최신 번호의 다음 회차</h3>
             <div class="follow-list">
-              ${briefing.followers.map((analysis) => `
+              ${followers.map((analysis) => `
                 <div class="inline-ball-list">
                   <span class="ball ${getBallClass(analysis.number)}">${analysis.number}</span>
                   <span>→</span>
@@ -1341,24 +1304,7 @@
     }
 
     function methodLabel(method) {
-      if (method === "uniform") return "균등 무작위";
-      if (method === "lstm-stateful-ball-weighted-v3") return "LSTM";
-      if (method === "lstm-refit-5-v1") return "LSTM 5회 단위 학습";
-      if (method === "lstm-refit-25-v1") return "LSTM 25회 단위 학습";
-      if (method === "lstm-number-weighted-v2") return "LSTM 번호별 점수 v2";
-      if (method === "weighted-statistical-v2") return "통계";
-      if (method === "walk-forward-backtest-v2") return "백테스트 (평균 적중)";
-      if (method === "walk-forward-backtest-v3") return "백테스트 (3개 이상 적중률)";
-      if (method === "walk-forward-backtest-pattern-v1") return "패턴 점수";
-      if (method === "unpopular-prize-v1") return "비인기 조합";
-      if (method === "round-transition") return "회차 전이";
-      if (method === "lstm-combination-best") return "LSTM 최고 점수 조합";
-      if (method === "lstm-combination-diverse") return "LSTM 다양성 조합";
-      if (method === "balanced-statistical") return "통계 균형 조합";
-      if (method === "lstm-weighted-selection") return "LSTM 가중 선택 v1";
-      if (method === "weighted-statistical") return "통계 가중 선택 v1";
-      if (method === "walk-forward-backtest") return "시간순 백테스트 선택 v1";
-      return method;
+      return METHOD_LABELS[method] || method;
     }
 
     function evaluationPercent(value) {
@@ -1450,8 +1396,7 @@
     function renderMethodComparison(prediction) {
       const comparison = prediction?.comparison;
       if (!comparison) return "";
-      const methods = comparison.methods.filter((row) =>
-        ["uniform", "weighted-statistical-v2", "lstm-number-weighted-v2", "lstm-stateful-ball-weighted-v3", "lstm-refit-25-v1", "lstm-refit-5-v1"].includes(row?.method));
+      const methods = comparison.methods.filter((row) => COMPARISON_METHODS.has(row?.method));
       const calTemp = finiteNumber(comparison.calibrationTemperature);
       const refitBrier = finiteNumber(comparison.refitBrierScore);
       return `
@@ -1481,51 +1426,88 @@
 
     const TRANSITION_WARMUP = 200;  // 전이 예측 채점 전에 쌓는 연속 회차 쌍
 
-    function predictTransitionSet(draws, excluded = new Set()) {
-      if (draws.length < 2 || !draws.every((draw) => draw && isValidDraw(draw))
-        || new Set(draws.map((draw) => draw.round)).size !== draws.length) return null;
+    function predictTransitionSet(draws, excluded = new Set(), options = {}) {
+      if (draws.length < 2) return null;
+      const seenRounds = new Set();
+      for (let i = 0; i < draws.length; i += 1) {
+        const draw = draws[i];
+        if (!draw || !isValidDraw(draw) || seenRounds.has(draw.round)) return null;
+        seenRounds.add(draw.round);
+      }
+      const evaluate = options.evaluate !== false;
       const history = [...draws].sort((a, b) => a.round - b.round);
-      const counts = Array.from({ length: 46 }, () => Array(46).fill(0));
-      const samples = Array(46).fill(0);
+      const counts = new Int32Array(46 * 46);
+      const samples = new Int32Array(46);
+      const scores = new Float64Array(46);
+      const topNums = new Int32Array(6);
+      const topScores = new Float64Array(6);
+      const nextPresent = new Uint8Array(46);
       // 45 virtual transitions at the uniform 6/45 rate soften sparse observations.
       // ponytail: one-step associations only; the walk-forward result below shows no edge, so longer sequences are not justified.
-      const pick = (latest, skip = new Set()) => Array.from({ length: 45 }, (_, index) => {
-        const number = index + 1;
-        const score = latest.numbers.reduce((sum, previous) =>
-          sum + (counts[previous][number] + 6) / (samples[previous] + 45), 0) / 6;
-        return { number, score };
-      }).filter((item) => !skip.has(item.number)).sort((a, b) => b.score - a.score || a.number - b.number)
-        .slice(0, 6).map((item) => item.number).sort((a, b) => a - b);
+      const pickTopSix = (latestNumbers, skip) => {
+        scores.fill(0);
+        for (let k = 0; k < 6; k += 1) {
+          const prev = latestNumbers[k];
+          const row = prev * 46;
+          const den = samples[prev] + 45;
+          for (let number = 1; number <= 45; number += 1) {
+            scores[number] += (counts[row + number] + 6) / den;
+          }
+        }
+        if (skip && skip.size) {
+          for (const number of skip) if (number >= 1 && number <= 45) scores[number] = 0;
+        }
+        return fillTopNumbers(scores, 6, topNums, topScores);
+      };
+
       let transitions = 0;
       const matches = [];
-      for (let i = 1; i < history.length; i++) {
+      for (let i = 1; i < history.length; i += 1) {
+        const prevNums = history[i - 1].numbers;
+        const curNums = history[i].numbers;
         if (history[i].round !== history[i - 1].round + 1) continue;
         // 시간순 검증: 이 회차의 전이를 집계하기 전에 고른 번호만 채점한다.
-        if (transitions >= TRANSITION_WARMUP) {
-          matches.push(pick(history[i - 1]).filter((number) => history[i].numbers.includes(number)).length);
+        if (evaluate && transitions >= TRANSITION_WARMUP) {
+          const pickedCount = pickTopSix(prevNums, null);
+          for (let k = 0; k < 6; k += 1) nextPresent[curNums[k]] = 1;
+          let hit = 0;
+          for (let k = 0; k < pickedCount; k += 1) hit += nextPresent[topNums[k]];
+          for (let k = 0; k < 6; k += 1) nextPresent[curNums[k]] = 0;
+          matches.push(hit);
         }
-        transitions++;
-        for (const previous of history[i - 1].numbers) {
-          samples[previous]++;
-          for (const next of history[i].numbers) counts[previous][next]++;
+        transitions += 1;
+        for (let a = 0; a < 6; a += 1) {
+          const previous = prevNums[a];
+          samples[previous] += 1;
+          const row = previous * 46;
+          for (let b = 0; b < 6; b += 1) counts[row + curNums[b]] += 1;
         }
       }
       if (!transitions) return null;
       const latest = history[history.length - 1];
+      const finalCount = pickTopSix(latest.numbers, excluded);
+      const numbers = Array.from(topNums.subarray(0, finalCount)).sort((a, b) => a - b);
       const mean = matches.length ? sumNumbers(matches) / matches.length : null;
       // ponytail: 회차 단위 정규근사 구간; 회차 의존성을 분석할 때 block bootstrap으로 교체.
+      let sqDiffSum = 0;
+      let threePlus = 0;
+      for (let i = 0; i < matches.length; i += 1) {
+        const count = matches[i];
+        sqDiffSum += (count - mean) ** 2;
+        if (count >= 3) threePlus += 1;
+      }
       const margin = matches.length < 2 ? null : 1.96 * Math.sqrt(
-        matches.reduce((total, count) => total + (count - mean) ** 2, 0) / (matches.length - 1) / matches.length);
+        sqDiffSum / (matches.length - 1) / matches.length);
       return {
         sourceLatestRound: latest.round,
         targetRound: latest.round + 1,
         transitions,
-        numbers: pick(latest, excluded),
+        numbers,
         evaluation: {
           warmupTransitions: TRANSITION_WARMUP,
           testedRounds: matches.length,
           meanMatches: mean,
-          threePlusRate: matches.length ? matches.filter((count) => count >= 3).length / matches.length : null,
+          threePlusRate: matches.length ? threePlus / matches.length : null,
           differenceCI95: margin === null ? null : [mean - 0.8 - margin, mean - 0.8 + margin]
         }
       };
@@ -1547,69 +1529,164 @@
       return { numbers };
     }
 
-    function countPairs(numbers, step) {
-      return numbers.filter((number) => numbers.includes(number + step)).length;
-    }
-
     // weights는 개수가 1개, 2개, 3개 이상일 때의 값이고 0개는 기준값 0이다.
     function countWeight(count, weights) {
-      return count ? weights[Math.min(count, 3) - 1] : 0;
+      return count ? weights[count < 3 ? count - 1 : 2] : 0;
+    }
+
+    function ticketKey(numbers) {
+      return ((((numbers[0] * 46 + numbers[1]) * 46 + numbers[2]) * 46 + numbers[3]) * 46 + numbers[4]) * 46 + numbers[5];
+    }
+
+    function compilePatternScoring(scoring) {
+      const groupMasks = new Uint32Array(46);
+      const groupWeights = scoring.numberGroups.map((group, g) => {
+        const bit = 1 << g;
+        for (const number of group.numbers) groupMasks[number] |= bit;
+        return group.weights;
+      });
+      return { shapeWeights: scoring.shapeWeights, groupMasks, groupWeights };
+    }
+
+    function scorePatternCompiled(numbers, compiled) {
+      const { shapeWeights, groupMasks, groupWeights } = compiled;
+      let endingMask = 0;
+      let z0 = 0, z1 = 0, z2 = 0, z3 = 0, z4 = 0;
+      let p1 = 0, p2 = 0, p3 = 0;
+      for (let i = 0; i < 6; i += 1) {
+        const a = numbers[i];
+        endingMask |= 1 << (a % 10);
+        if (a <= 10) z0 += 1;
+        else if (a <= 20) z1 += 1;
+        else if (a <= 30) z2 += 1;
+        else if (a <= 40) z3 += 1;
+        else z4 += 1;
+        for (let j = i + 1; j < 6; j += 1) {
+          const diff = Math.abs(numbers[j] - a);
+          if (diff === 1) p1 += 1;
+          else if (diff === 2) p2 += 1;
+          else if (diff === 3) p3 += 1;
+        }
+      }
+      let distinctEndings = 0;
+      for (let m = endingMask; m; m &= m - 1) distinctEndings += 1;
+      const maxZone = Math.max(z0, z1, z2, z3, z4);
+      let total = countWeight(6 - distinctEndings, shapeWeights[0])
+        + countWeight(p1, shapeWeights[1])
+        + countWeight(p2, shapeWeights[2])
+        + countWeight(p3, shapeWeights[3])
+        + countWeight(maxZone, shapeWeights[4]);
+      for (let g = 0; g < groupWeights.length; g += 1) {
+        const bit = 1 << g;
+        let count = 0;
+        for (let i = 0; i < 6; i += 1) if (groupMasks[numbers[i]] & bit) count += 1;
+        total += countWeight(count, groupWeights[g]);
+      }
+      return total;
     }
 
     // train-lstm-lotto.py의 패턴 점수와 같은 계산.
     function patternScore(numbers, scoring) {
-      const zones = numbers.map((number) => Math.floor((number - 1) / 10));
-      const shapes = [
-        6 - new Set(numbers.map((number) => number % 10)).size,
-        countPairs(numbers, 1), countPairs(numbers, 2), countPairs(numbers, 3),
-        Math.max(...zones.map((zone) => zones.filter((other) => other === zone).length))
-      ];
-      return shapes.reduce((sum, count, index) => sum + countWeight(count, scoring.shapeWeights[index]), 0)
-        + scoring.numberGroups.reduce((sum, group) =>
-          sum + countWeight(numbers.filter((number) => group.numbers.includes(number)).length, group.weights), 0);
+      return scorePatternCompiled(numbers, compilePatternScoring(scoring));
     }
 
     function unpopularScore(numbers, weights) {
-      return numbers.reduce((sum, number) => sum + weights[number - 1], 0)
-        + countWeight(countPairs(numbers, 1), weights.slice(45));
+      let sum = 0;
+      let pairs1 = 0;
+      for (let i = 0; i < 6; i += 1) {
+        const a = numbers[i];
+        sum += weights[a - 1];
+        for (let j = i + 1; j < 6; j += 1) {
+          if (Math.abs(numbers[j] - a) === 1) pairs1 += 1;
+        }
+      }
+      return sum + (pairs1 ? weights[45 + (pairs1 < 3 ? pairs1 - 1 : 2)] : 0);
+    }
+
+    function sortSix(nums) {
+      for (let i = 1; i < 6; i += 1) {
+        const key = nums[i];
+        let j = i - 1;
+        while (j >= 0 && nums[j] > key) {
+          nums[j + 1] = nums[j];
+          j -= 1;
+        }
+        nums[j + 1] = key;
+      }
+      return nums;
     }
 
     // 제외수를 뺀 번호로 방식마다 1세트씩 뽑는다. 역대 1등 조합과 이미 뽑은 조합은 피한다.
     function generateExcludedSets(draws, prediction, excludedNumbers) {
       const excluded = new Set(excludedNumbers);
-      const available = Array.from({ length: 45 }, (_, index) => index + 1).filter((number) => !excluded.has(number));
-      const used = new Set(draws.map((draw) => draw.numbers.join()));
-      // 지수 난수를 가중치로 나눈 값이 작은 순서 = 가중 비복원 추출.
-      const sample = (weightOf) => available
-        .map((number) => ({ number, key: -Math.log(1 - Math.random()) / weightOf(number) }))
-        .sort((a, b) => a.key - b.key).slice(0, 6).map((item) => item.number).sort((a, b) => a - b);
-      const pool = () => Array.from({ length: EXCLUDE_POOL_SIZE }, () => sample(() => 1))
-        .filter((numbers) => !used.has(numbers.join()));
-      const weighted = (weightOf) => {
-        for (let attempt = 0; attempt < 100; attempt++) {
-          const numbers = sample(weightOf);
-          if (!used.has(numbers.join())) return numbers;
+      const work = Int32Array.from({ length: 45 }, (_, i) => i + 1).filter((n) => !excluded.has(n));
+      const availLen = work.length;
+      const used = new Set();
+      for (let i = 0; i < draws.length; i += 1) used.add(ticketKey(draws[i].numbers));
+
+      const sampleUniform = () => {
+        for (let i = 0; i < 6; i += 1) {
+          const j = i + Math.floor(Math.random() * (availLen - i));
+          const tmp = work[i];
+          work[i] = work[j];
+          work[j] = tmp;
         }
-        return pool()[0];
+        return sortSix([work[0], work[1], work[2], work[3], work[4], work[5]]);
       };
-      const best = (scoreOf) => pool().map((numbers) => ({ numbers, score: scoreOf(numbers) }))
-        .reduce((top, item) => item.score > top.score ? item : top).numbers;
-      const frequency = Array(46).fill(1);
-      draws.slice(0, 100).forEach((draw) => draw.numbers.forEach((number) => frequency[number]++));
+
+      // 지수 난수를 가중치로 나눈 값이 작은 순서 = 가중 비복원 추출.
+      const weightedScores = new Float64Array(46);
+      const sampleWeighted = (weightOf) => {
+        weightedScores.fill(0);
+        for (let i = 0; i < availLen; i += 1) {
+          const number = work[i];
+          weightedScores[number] = weightOf(number) / -Math.log(1 - Math.random());
+        }
+        return sortSix(topNumbersFromScores(weightedScores, 6));
+      };
+
+      const weighted = (weightOf) => {
+        for (let attempt = 0; attempt < 100; attempt += 1) {
+          const numbers = sampleWeighted(weightOf);
+          if (!used.has(ticketKey(numbers))) return numbers;
+        }
+        for (let attempt = 0; attempt < EXCLUDE_POOL_SIZE; attempt += 1) {
+          const numbers = sampleUniform();
+          if (!used.has(ticketKey(numbers))) return numbers;
+        }
+        return null;
+      };
+
+      const best = (scoreOf) => {
+        let bestNumbers = null;
+        let bestScore = -Infinity;
+        for (let i = 0; i < EXCLUDE_POOL_SIZE; i += 1) {
+          const numbers = sampleUniform();
+          if (used.has(ticketKey(numbers))) continue;
+          const score = scoreOf(numbers);
+          if (score > bestScore) { bestScore = score; bestNumbers = numbers; }
+        }
+        return bestNumbers;
+      };
+
+      const frequency = new Int32Array(46).fill(1);
+      for (let i = 0; i < Math.min(100, draws.length); i += 1) {
+        for (const number of draws[i].numbers) frequency[number] += 1;
+      }
 
       const { numberScores, unpopularWeights } = prediction || {};
-      const scoring = prediction?.backtest?.scoring;
+      const compiledScoring = prediction?.backtest?.scoring ? compilePatternScoring(prediction.backtest.scoring) : null;
       return [
-        ["round-transition", () => predictTransitionSet(draws, excluded)?.numbers],
+        ["round-transition", () => predictTransitionSet(draws, excluded, { evaluate: false })?.numbers],
         ["lstm-stateful-ball-weighted-v3", numberScores
           && (() => weighted((number) => Math.floor(numberScores[number - 1] * 100 + 1)))],
         ["weighted-statistical-v2", () => weighted((number) => frequency[number])],
-        ["walk-forward-backtest-pattern-v1", scoring && (() => best((numbers) => patternScore(numbers, scoring)))],
+        ["walk-forward-backtest-pattern-v1", compiledScoring && (() => best((numbers) => scorePatternCompiled(numbers, compiledScoring)))],
         ["unpopular-prize-v1", unpopularWeights && (() => best((numbers) => unpopularScore(numbers, unpopularWeights)))]
       ].flatMap(([method, pickNumbers]) => {
         const numbers = pickNumbers && pickNumbers();
         if (!numbers) return [];
-        used.add(numbers.join());
+        used.add(ticketKey(numbers));
         return [{ method, numbers }];
       });
     }
@@ -1684,14 +1761,14 @@
       return `<dl class="kv">${rows.map(([key, value]) => `<div><dt>${key}</dt><dd>${value}</dd></div>`).join("")}</dl>`;
     }
 
-    function renderStats(data) {
+    function renderStats(data, precomputed = null) {
       const panel = document.querySelector("#statsPanel");
       if (data.draws.length === 0) {
         panel.innerHTML = "";
         return;
       }
 
-      const stats = calculateStats(data.draws, appState.preferences.statWindow);
+      const stats = precomputed?.windowStats || calculateStats(data.draws, appState.preferences.statWindow);
       const hotMax = Math.max(...stats.hotNumbers.map((item) => item.count), 1);
       const coldMax = Math.max(...stats.coldNumbers.map((item) => item.count), 1);
       panel.innerHTML = `
@@ -1711,14 +1788,14 @@
       `;
     }
 
-    function renderFollowerStats(data) {
+    function renderFollowerStats(data, precomputed = null) {
       const panel = document.querySelector("#followerStatsPanel");
       if (data.draws.length === 0) {
         panel.innerHTML = "";
         return;
       }
 
-      const analyses = analyzeLatestNumberFollowers(data.draws);
+      const analyses = precomputed?.latestFollowers || analyzeLatestNumberFollowers(data.draws);
       panel.innerHTML = `
         <div class="section-head">
           <h2>최신 번호의 다음 회차 통계</h2>
@@ -1851,14 +1928,47 @@
       `;
     }
 
+    function renderHistoryRows(draws, query, limit) {
+      const rows = [];
+      for (let i = 0; i < draws.length && rows.length < limit; i += 1) {
+        const draw = draws[i];
+        if (query && !String(draw.round).includes(query) && !draw.date.includes(query)) continue;
+        rows.push(`
+                <tr>
+                  <td>${draw.round}</td>
+                  <td>${draw.date || "-"}</td>
+                  <td>${renderBalls(draw.numbers)}</td>
+                  <td>${renderBalls([draw.bonus])}</td>
+                  <td>${draw.firstWinnerCount}명</td>
+                  <td>${formatCurrency(draw.firstPrizeAmount)}원</td>
+                </tr>
+              `);
+      }
+      return rows.join("") || "<tr><td colspan=\"6\">표시할 회차가 없습니다.</td></tr>";
+    }
+
     function renderHistory(state, data) {
+      const panel = document.querySelector("#historyPanel");
       const query = String(state.preferences.historyQuery || "").trim();
       const limit = Number(state.preferences.historyLimit || 50);
-      const filtered = data.draws
-        .filter((draw) => !query || String(draw.round).includes(query) || draw.date.includes(query))
-        .slice(0, limit);
+      const rowsHtml = renderHistoryRows(data.draws, query, limit);
 
-      document.querySelector("#historyPanel").innerHTML = `
+      // 실제 DOM에 테이블 셸이 이미 마운트돼 있으면 tbody만 갱신해 입력 포커스를 유지한다.
+      if (panel.nodeType === 1 && panel._historyBound) {
+        const tbody = panel.querySelector("tbody");
+        if (tbody) {
+          tbody.innerHTML = rowsHtml;
+          const queryInput = panel.querySelector("#historyQuery");
+          if (queryInput && document.activeElement !== queryInput && queryInput.value !== query) {
+            queryInput.value = query;
+          }
+          const limitSelect = panel.querySelector("#historyLimit");
+          if (limitSelect && Number(limitSelect.value) !== limit) limitSelect.value = String(limit);
+          return;
+        }
+      }
+
+      panel.innerHTML = `
         <h2>역대 당첨번호</h2>
         <div class="form-row" style="margin-bottom:12px;">
           <input id="historyQuery" type="search" placeholder="회차 또는 날짜 검색" value="${query}">
@@ -1870,16 +1980,7 @@
           <table>
             <thead><tr><th>회차</th><th>날짜</th><th>번호</th><th>보너스</th><th>1등</th><th>1등 당첨금</th></tr></thead>
             <tbody>
-              ${filtered.map((draw) => `
-                <tr>
-                  <td>${draw.round}</td>
-                  <td>${draw.date || "-"}</td>
-                  <td>${renderBalls(draw.numbers)}</td>
-                  <td>${renderBalls([draw.bonus])}</td>
-                  <td>${draw.firstWinnerCount}명</td>
-                  <td>${formatCurrency(draw.firstPrizeAmount)}원</td>
-                </tr>
-              `).join("") || "<tr><td colspan=\"6\">표시할 회차가 없습니다.</td></tr>"}
+              ${rowsHtml}
             </tbody>
           </table>
         </div>
@@ -1899,17 +2000,22 @@
         });
         renderHistory(appState, drawData);
       });
+      if (panel.nodeType === 1) panel._historyBound = true;
     }
 
     function renderApp(state, data, loadStatus) {
       currentLoadStatus = loadStatus;
+      const precomputed = data.draws.length ? {
+        windowStats: calculateStats(data.draws, state.preferences.statWindow),
+        latestFollowers: analyzeLatestNumberFollowers(data.draws)
+      } : null;
       renderStatus(state, data, loadStatus);
       renderLatest(data);
-      renderBriefing(data, state);
+      renderBriefing(data, state, precomputed);
       renderRecommendations(state, data);
       renderLstmScoreboard(lstmHistory);
-      renderStats(data);
-      renderFollowerStats(data);
+      renderStats(data, precomputed);
+      renderFollowerStats(data, precomputed);
       renderSignificancePanel(data);
       renderHistory(state, data);
     }
@@ -1920,9 +2026,14 @@
       renderApp(appState, drawData, { title: "데이터 로딩 중" });
 
       try {
-        drawData = await loadDrawData();
-        lstmPrediction = await loadLstmPrediction();
-        lstmHistory = await loadLstmHistory();
+        const [loadedDraws, loadedPrediction, loadedHistory] = await Promise.all([
+          loadDrawData(),
+          loadLstmPrediction(),
+          loadLstmHistory()
+        ]);
+        drawData = loadedDraws;
+        lstmPrediction = loadedPrediction;
+        lstmHistory = loadedHistory;
         renderApp(appState, drawData, { title: "데이터 로드 완료" });
       } catch (error) {
         console.warn("data_load_failed", error);
